@@ -212,6 +212,9 @@ public sealed class WaveSimulation
     public int OutstandingCount(ResortNeed need) => FindNeed(need)?.Outstanding ?? 0;
     public int FilledCount(ResortNeed need) => FindNeed(need)?.Served ?? 0;
 
+    /// <summary>Read-only once-per-wave boost use for presentation after the timer expires.</summary>
+    public bool HasUsedBoost(ResortNeed need) => FindNeed(need)?.BoostUsed ?? false;
+
     /// <summary>Copies current simulation values so a UI opened mid-wave can initialize immediately.</summary>
     public void GetNeedSnapshots(List<WaveNeedSnapshot> destination)
     {
@@ -219,6 +222,18 @@ public sealed class WaveSimulation
         destination.Clear();
         foreach (NeedState state in needs)
             destination.Add(CreateSnapshot(state));
+    }
+
+    /// <summary>Copies service-place progress for display; -1 means free, 0 means newly occupied.</summary>
+    public void GetServicePlaceProgress(ResortNeed need, List<float> destination)
+    {
+        if (destination == null) throw new ArgumentNullException(nameof(destination));
+        destination.Clear();
+        NeedState state = FindNeed(need);
+        if (state == null) return;
+        foreach (ServicePlace place in state.ServicePlaces)
+            destination.Add(place.Occupied
+                ? Mathf.Clamp01(1f - place.RemainingWork / config.ServiceTime) : -1f);
     }
 
     public bool TryGetServicePerformance(ResortNeed need, out ServicePerformance performance)

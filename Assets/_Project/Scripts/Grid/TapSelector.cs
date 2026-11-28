@@ -126,7 +126,8 @@ public class TapSelector : MonoBehaviour
         EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = screenPos }, uiHits);
         foreach (RaycastResult hit in uiHits)
             if (hit.gameObject.GetComponentInParent<Selectable>() != null
-                || hit.gameObject.GetComponentInParent<WaveNeedsPanelUI>() != null) return true;
+                || hit.gameObject.GetComponentInParent<WaveNeedsPanelUI>() != null
+                || hit.gameObject.GetComponentInParent<UpcomingWavePanelUI>() != null) return true;
         return false;
     }
 }

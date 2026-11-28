@@ -15,11 +15,13 @@ public class UIManager : MonoBehaviour
     private GameObject workersReturnPanel;
     private GuestWaveController waveController;
     private WaveResultsPanelUI resultsPanel;
+    private UpcomingWavePanelUI upcomingWave;
     private string shownCompletionToken;
 
     public bool IsAnyMenuOpen => buildMenuPanel.activeSelf || workersMenuPanel.activeSelf
         || (guestsMenuPanel.activeSelf && (waveNeeds == null || waveNeeds.BlocksIslandInput))
-        || settingsPanel.activeSelf || (resultsPanel != null && resultsPanel.IsShowing);
+        || settingsPanel.activeSelf || (upcomingWave != null && upcomingWave.gameObject.activeSelf)
+        || (resultsPanel != null && resultsPanel.IsShowing);
 
     private void Awake()
     {
@@ -31,6 +33,14 @@ public class UIManager : MonoBehaviour
         waveNeeds = guestsMenuPanel.GetComponent<WaveNeedsPanelUI>();
         if (waveNeeds != null) waveNeeds.SetManagementOpener(OpenWorkersForNeed);
         tapSelector = FindAnyObjectByType<TapSelector>();
+        GameObject preparation = new GameObject("UpcomingWavePanel", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(UnityEngine.UI.Image));
+        preparation.SetActive(false);
+        preparation.transform.SetParent(workersMenuPanel.transform.parent, false);
+        upcomingWave = preparation.AddComponent<UpcomingWavePanelUI>();
+        upcomingWave.Initialize(waveController, waveNeeds,
+            () => OpenWorkersFromView(preparation, (string)null));
+
         GameObject overlay = new GameObject("WaveResultsOverlay", typeof(RectTransform),
             typeof(CanvasRenderer), typeof(UnityEngine.UI.Image));
         overlay.SetActive(false);
@@ -43,14 +53,23 @@ public class UIManager : MonoBehaviour
     {
         CloseAllMenus();
         if (tapSelector != null) tapSelector.BuildingTapped += OpenWorkersForBuilding;
-        if (waveController != null) waveController.OnDetailedWaveResult += ShowWaveResults;
+        if (waveController != null)
+        {
+            waveController.OnDetailedWaveResult += ShowWaveResults;
+            waveController.OnWaveStateChanged += HandleWaveStateChanged;
+            if (waveController.CurrentState == GuestWaveState.Ready) OpenUpcomingWave();
+        }
     }
 
     private void OnDestroy()
     {
         if (tapSelector != null) tapSelector.BuildingTapped -= OpenWorkersForBuilding;
         if (waveNeeds != null) waveNeeds.SetManagementOpener(null);
-        if (waveController != null) waveController.OnDetailedWaveResult -= ShowWaveResults;
+        if (waveController != null)
+        {
+            waveController.OnDetailedWaveResult -= ShowWaveResults;
+            waveController.OnWaveStateChanged -= HandleWaveStateChanged;
+        }
     }
 
     public void CloseAllMenus()
@@ -59,6 +78,7 @@ public class UIManager : MonoBehaviour
         workersMenuPanel.SetActive(false);
         guestsMenuPanel.SetActive(false);
         settingsPanel.SetActive(false);
+        if (upcomingWave != null) upcomingWave.gameObject.SetActive(false);
     }
 
     private void OpenMenu(GameObject panel)
@@ -88,14 +108,13 @@ public class UIManager : MonoBehaviour
         OpenWorkersFromView(null, building.BuildingKey);
     }
 
-    /// <summary>Entry point for future preparation views such as the wave forecast.</summary>
+    /// <summary>Opens Worker Management and remembers the panel to restore on close.</summary>
     public void OpenWorkersFromView(GameObject originPanel, string buildingKey)
     {
         if (workersMenuPanel.activeSelf) return;
         workersReturnPanel = originPanel != null ? originPanel : CurrentPanel();
         workerManagement.FocusBuilding(buildingKey);
         OpenMenu(workersMenuPanel);
-        if (originPanel != null && originPanel != workersMenuPanel) originPanel.SetActive(false);
     }
 
     private void OpenWorkersFromView(GameObject originPanel, ResortNeed? need)
@@ -116,6 +135,7 @@ public class UIManager : MonoBehaviour
 
     private GameObject CurrentPanel()
     {
+        if (upcomingWave != null && upcomingWave.gameObject.activeSelf) return upcomingWave.gameObject;
         if (guestsMenuPanel.activeSelf) return guestsMenuPanel;
         if (buildMenuPanel.activeSelf) return buildMenuPanel;
         if (settingsPanel.activeSelf) return settingsPanel;
@@ -124,7 +144,19 @@ public class UIManager : MonoBehaviour
 
     public void OpenGuestsMenu()
     {
-        OpenMenu(guestsMenuPanel);
+        if (waveController != null && waveController.CurrentState == GuestWaveState.Ready)
+            OpenUpcomingWave();
+        else OpenMenu(guestsMenuPanel);
+    }
+
+    private void OpenUpcomingWave()
+    {
+        if (upcomingWave != null) OpenMenu(upcomingWave.gameObject);
+    }
+
+    private void HandleWaveStateChanged(GuestWaveState state)
+    {
+        if (state == GuestWaveState.Ready) OpenUpcomingWave();
     }
 
     public void OpenSettingsMenu()

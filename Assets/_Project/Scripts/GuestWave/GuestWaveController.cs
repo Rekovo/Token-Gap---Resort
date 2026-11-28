@@ -58,7 +58,19 @@ public class GuestWaveController : MonoBehaviour
     public float WaveDuration => balanceConfig != null ? balanceConfig.WaveTimer : 0f;
     public float NeedArrivalWindow => balanceConfig != null ? balanceConfig.NeedArrivalWindow : 0f;
     public int CurrentCoins => database != null ? database.GetCurrencyAmount(playerId, "COINS") : 0;
+    public int CurrentEnergy => database != null ? database.GetCurrencyAmount(playerId, "ENERGY") : 0;
+    public int EnergyBoostCost => balanceConfig != null ? balanceConfig.EnergyCostPerBoost : 0;
+    public float EnergyBoostDuration => balanceConfig != null ? balanceConfig.EnergyBoostDuration : 0f;
+    public float EnergyBoostMultiplier => balanceConfig != null ? balanceConfig.EnergyBoostMultiplier : 1f;
     public bool AreNeedArrivalsClosed => simulation != null && simulation.ArrivalsEnded;
+
+    /// <summary>Read-only boost use for hiding a spent action until the next wave.</summary>
+    public bool HasUsedBoost(ResortNeed need) => simulation != null && simulation.HasUsedBoost(need);
+
+#if UNITY_EDITOR
+    /// <summary>Refreshes currency listeners after an editor-only, already committed resource write.</summary>
+    public void NotifyExternalCurrencyChange() => OnCurrencyChanged?.Invoke();
+#endif
 
     /// <summary>Copies live demand for UI initialization and refresh after reopening a menu.</summary>
     public void GetNeedSnapshots(List<WaveNeedSnapshot> destination)
@@ -66,6 +78,14 @@ public class GuestWaveController : MonoBehaviour
         if (destination == null) throw new ArgumentNullException(nameof(destination));
         if (simulation == null) destination.Clear();
         else simulation.GetNeedSnapshots(destination);
+    }
+
+    /// <summary>Copies read-only progress from the authoritative occupied service places.</summary>
+    public void GetServicePlaceProgress(ResortNeed need, List<float> destination)
+    {
+        if (destination == null) throw new ArgumentNullException(nameof(destination));
+        if (simulation == null) destination.Clear();
+        else simulation.GetServicePlaceProgress(need, destination);
     }
 
     /// <summary>Uses saved building availability; demand generation remains owned by SCRUM-90.</summary>
