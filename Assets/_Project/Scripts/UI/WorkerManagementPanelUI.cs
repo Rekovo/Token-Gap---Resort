@@ -18,6 +18,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
 
     private readonly List<BuildingSlot> available = new List<BuildingSlot>(5);
     private readonly List<WaveNeedSnapshot> snapshots = new List<WaveNeedSnapshot>(5);
+    private readonly List<float> servicePlaceProgress = new List<float>(7);
     private readonly Dictionary<ResortNeed, SourceCard> sourceCards = new Dictionary<ResortNeed, SourceCard>(5);
     private readonly Dictionary<ResortNeed, string> sourceBaseDetails = new Dictionary<ResortNeed, string>(5);
     private GuestWaveController controller;
@@ -34,6 +35,12 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private TMP_Text upgradeMissing;
     private Button upgradeButton;
     private TMP_Text upgradeButtonText;
+    private Image boostBackground;
+    private TMP_Text boostDescription;
+    private TMP_Text boostTimer;
+    private Button boostButton;
+    private TMP_Text boostButtonText;
+    private ResortNeed? focusedBoostNeed;
     private ResortNeed? destinationNeed;
     private ResortNeed? selectedSourceNeed;
     private string requestedBuildingKey;
@@ -42,6 +49,11 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private bool duplicateBuilding;
     private bool upgradePurchaseInProgress;
     private float nextUpgradePressTime;
+    private bool boostPressInProgress;
+    private float nextBoostPressTime;
+    private float nextBoostDisplayTime;
+    private float boostFeedbackUntil;
+    private string boostFeedbackMessage;
 
     public void Initialize(GuestWaveController waveController) => controller = waveController;
 
@@ -84,6 +96,24 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         controller.OnServicePerformanceChanged -= HandlePerformanceChanged;
         controller.OnNeedStateChanged -= HandleNeedStateChanged;
         controller.OnBuildingUpgraded -= HandleBuildingUpgraded;
+    }
+
+    private void Update()
+    {
+        if (Time.unscaledTime >= nextBoostDisplayTime)
+        {
+            nextBoostDisplayTime = Time.unscaledTime + 0.1f;
+            UpdateBoostSection();
+        }
+        if (boostFeedbackUntil > 0f && Time.unscaledTime >= boostFeedbackUntil)
+        {
+            boostFeedbackUntil = 0f;
+            if (resultMessage == boostFeedbackMessage)
+            {
+                resultMessage = null;
+                Refresh(false);
+            }
+        }
     }
 
     private void BuildUI()
@@ -140,6 +170,32 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         upgradeButtonText.fontSize = 23f;
         FitSingleLine(upgradeButtonText, 21f);
         upgradeButton.onClick.AddListener(TryUpgradeFocusedBuilding);
+
+        GameObject boostObject = new GameObject("SpeedUpPreview", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        RectTransform boostRect = (RectTransform)boostObject.transform;
+        boostRect.SetParent(panel, false);
+        Place(boostRect, new Vector2(0f, 121f), new Vector2(820f, 206f));
+        boostBackground = boostObject.GetComponent<Image>();
+        boostBackground.color = new Color(0.14f, 0.35f, 0.29f, 0.98f);
+        boostBackground.raycastTarget = false;
+        TMP_Text boostHeading = WaveNeedRowUI.CreateText("SpeedUpHeading", boostRect,
+            new Vector2(0f, 82f), new Vector2(780f, 27f), 22f, TextAlignmentOptions.Center);
+        boostHeading.text = "SPEED UP  •  OPTIONAL";
+        boostHeading.color = new Color(0.78f, 0.93f, 0.86f);
+        boostDescription = WaveNeedRowUI.CreateText("SpeedUpDescription", boostRect,
+            new Vector2(0f, 42f), new Vector2(780f, 35f), 22f, TextAlignmentOptions.Center);
+        FitSingleLine(boostDescription, 19f);
+        boostTimer = WaveNeedRowUI.CreateText("SpeedUpTimer", boostRect,
+            new Vector2(0f, 3f), new Vector2(780f, 32f), 23f, TextAlignmentOptions.Center);
+        boostTimer.color = new Color(1f, 0.84f, 0.55f);
+        boostButton = CreateButton("SpeedUpButton", panel, new Vector2(0f, 45f),
+            new Vector2(780f, 52f), out boostButtonText);
+        boostButtonText.fontSize = 23f;
+        FitSingleLine(boostButtonText, 21f);
+        boostButton.onClick.AddListener(TryBoostFocusedBuilding);
+        boostBackground.gameObject.SetActive(false);
+        boostButton.gameObject.SetActive(false);
 
         sectionTitle = WaveNeedRowUI.CreateText("WorkerSourcesHeading", panel, new Vector2(0f, 2f),
             new Vector2(820f, 32f), 21f, TextAlignmentOptions.MidlineLeft);
@@ -219,6 +275,8 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             messageText.text = "Wave controller is missing.";
             foreach (SourceCard card in sourceCards.Values) card.Button.gameObject.SetActive(false);
             upgradeButton.gameObject.SetActive(false);
+            boostBackground.gameObject.SetActive(false);
+            boostButton.gameObject.SetActive(false);
             return;
         }
 
@@ -273,6 +331,9 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         }
 
         UpdateUpgradeSection(target, upgradePhase);
+        focusedBoostNeed = target != null && target.IsUnlocked
+            && TryNeedForKey(target.BuildingKey, out ResortNeed boostNeed) ? boostNeed : (ResortNeed?)null;
+        UpdateBoostSection();
         UpdateSourceCards(destination, targetIsUnstaffed && transferPhase && consistent);
 
         if (controller.CurrentState == GuestWaveState.Paused)
@@ -337,6 +398,79 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         upgradeButtonText.color = canAfford ? Color.white : new Color(0.84f, 0.89f, 0.86f);
     }
 
+    private void UpdateBoostSection()
+    {
+        if (boostBackground == null || boostButton == null) return;
+        bool hasService = controller != null && focusedBoostNeed.HasValue;
+        ResortNeed need = hasService ? focusedBoostNeed.Value : default;
+        ServicePerformance performance = default;
+        bool hasPerformance = hasService && controller.TryGetServicePerformance(need, out performance);
+        bool waveRunning = hasService && (controller.CurrentState == GuestWaveState.Active
+            || controller.CurrentState == GuestWaveState.Resolving
+            || controller.CurrentState == GuestWaveState.Paused);
+        bool active = hasPerformance && waveRunning && performance.EnergyBoosted
+            && performance.BoostSecondsRemaining > 0f;
+        bool waveAvailable = controller != null && controller.CurrentWaveDefinition != null
+            && controller.CurrentWaveDefinition.WaveNumber >= 2;
+        bool showAction = hasService && waveAvailable && controller.CurrentState == GuestWaveState.Active
+            && IsBottleneck(need) && !controller.HasUsedBoost(need) && !active;
+        boostBackground.gameObject.SetActive(active || showAction);
+        boostButton.gameObject.SetActive(showAction);
+        if (!active && !showAction) return;
+
+        string multiplier = controller.EnergyBoostMultiplier.ToString("0.#");
+        if (active)
+        {
+            boostDescription.text = "Service processing at " + multiplier + "× speed";
+            boostTimer.text = "BOOST ACTIVE  •  "
+                + Mathf.CeilToInt(performance.BoostSecondsRemaining) + "s remaining";
+        }
+        else
+        {
+            boostDescription.text = "Temporarily improves service processing to " + multiplier
+                + "× for " + controller.EnergyBoostDuration.ToString("0.#") + "s";
+            boostTimer.text = "Use when the queue needs help";
+            boostButtonText.text = "SPEED UP  •  " + controller.EnergyBoostCost + " ENERGY";
+            boostButton.interactable = !boostPressInProgress;
+        }
+    }
+
+    private void TryBoostFocusedBuilding()
+    {
+        if (boostPressInProgress || Time.unscaledTime < nextBoostPressTime || controller == null
+            || !focusedBoostNeed.HasValue || !boostButton.gameObject.activeInHierarchy) return;
+        ResortNeed need = focusedBoostNeed.Value;
+        if (controller.CurrentState != GuestWaveState.Active || !IsBottleneck(need)
+            || controller.CurrentWaveDefinition == null || controller.CurrentWaveDefinition.WaveNumber < 2
+            || controller.HasUsedBoost(need))
+        {
+            Refresh(false);
+            return;
+        }
+
+        boostPressInProgress = true;
+        boostButton.interactable = false;
+        try
+        {
+            if (controller.TryBoost(need))
+            {
+                resultMessage = "Speed Up active. Service is processing faster.";
+                boostFeedbackMessage = resultMessage;
+                boostFeedbackUntil = Time.unscaledTime + 2.5f;
+            }
+            else if (controller.CurrentEnergy < controller.EnergyBoostCost)
+                resultMessage = "Not enough Energy — earn it by completing waves.";
+            else
+                resultMessage = "Speed Up is unavailable for this building.";
+        }
+        finally
+        {
+            nextBoostPressTime = Time.unscaledTime + 0.4f;
+            boostPressInProgress = false;
+            Refresh(false);
+        }
+    }
+
     private string UpgradeBottleneckHint(string buildingKey)
     {
         if (!TryNeedForKey(buildingKey, out ResortNeed need)) return string.Empty;
@@ -376,7 +510,8 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             card.Button.interactable = canSelectSources;
             int capacity = controller.TryGetServicePlaces(need, out int count) ? count : 0;
             int occupied = FindProcessingCount(need);
-            card.Ring.SetState(capacity, occupied, bottleneck);
+            controller.GetServicePlaceProgress(need, servicePlaceProgress);
+            card.Ring.SetState(capacity, occupied, bottleneck, servicePlaceProgress);
         }
     }
 
@@ -553,12 +688,15 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             snapshots[i] = snapshot;
             break;
         }
+        if (focusedBoostNeed.HasValue && focusedBoostNeed.Value == snapshot.Need)
+            UpdateBoostSection();
         if (!sourceCards.TryGetValue(snapshot.Need, out SourceCard card) || !card.Button.gameObject.activeSelf)
             return;
         BuildingSlot source = FindAvailable(snapshot.Need);
         if (source == null) return;
+        controller.GetServicePlaceProgress(snapshot.Need, servicePlaceProgress);
         card.Ring.SetState(controller.GetConfiguredServicePlacesForLevel(source.Level),
-            snapshot.Processing, snapshot.Status == WaveNeedStatus.Bottleneck);
+            snapshot.Processing, snapshot.Status == WaveNeedStatus.Bottleneck, servicePlaceProgress);
         if (sourceBaseDetails.TryGetValue(snapshot.Need, out string details))
             card.Detail.text = details;
         card.Name.text = DisplayName(source) + StatusText(snapshot.Need);

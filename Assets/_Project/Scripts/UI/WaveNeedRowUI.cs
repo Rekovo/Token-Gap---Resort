@@ -9,6 +9,7 @@ public sealed class WaveNeedRowUI : MonoBehaviour
     private ResortNeed need;
     private TMP_Text countText;
     private TMP_Text bottleneckText;
+    private TMP_Text queueDetailText;
     private Image progressFill;
     private Image background;
     private Button button;
@@ -59,6 +60,10 @@ public sealed class WaveNeedRowUI : MonoBehaviour
             new Vector2(125f, 32f), 17f, TextAlignmentOptions.Center);
         bottleneckText.color = new Color(1f, 0.58f, 0.43f);
 
+        queueDetailText = CreateText("QueueAndProcessing", transform, new Vector2(0f, 8f),
+            new Vector2(240f, 27f), 17f, TextAlignmentOptions.Center);
+        queueDetailText.color = new Color(0.82f, 0.91f, 0.87f);
+
         Image track = CreateImage("ProgressTrack", transform, new Vector2(-45f, -19f),
             new Vector2(500f, 9f), new Color(0.04f, 0.13f, 0.13f, 0.95f));
         track.raycastTarget = false;
@@ -100,6 +105,15 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         if (status == newStatus) return;
         status = newStatus;
         Render();
+    }
+
+    public void SetQueueFeedback(int waiting, int processing, int trendDirection)
+    {
+        string arrow = WaveNeedPresentation.QueueArrow(trendDirection);
+        queueDetailText.text = (arrow.Length > 0 ? arrow + "  " : string.Empty)
+            + "WAIT " + Mathf.Max(0, waiting) + "  •  SERVING " + Mathf.Max(0, processing);
+        queueDetailText.color = trendDirection == 0 ? new Color(0.82f, 0.91f, 0.87f)
+            : WaveNeedPresentation.QueueTrendColor(trendDirection);
     }
 
     private void Render()

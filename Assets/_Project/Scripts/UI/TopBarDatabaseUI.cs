@@ -1,5 +1,6 @@
 using UnityEngine;
 using TMPro;
+using UnityEngine.UI;
 
 public class TopBarDatabaseUI : MonoBehaviour
 {
@@ -12,6 +13,7 @@ public class TopBarDatabaseUI : MonoBehaviour
     private ResortDatabase database;
     private string playerId = "test-player-001";
     private TMP_Text generatedRewardText;
+    private TMP_Text generatedEnergyText;
 
     private void EnsureDatabase()
     {
@@ -23,6 +25,12 @@ public class TopBarDatabaseUI : MonoBehaviour
     private void Awake()
     {
         EnsureDatabase();
+        if (energyText == null && moneyText != null)
+        {
+            energyText = CreateResourceLabel("EnergyText", moneyText,
+                moneyText.transform.GetSiblingIndex() + 1);
+            generatedEnergyText = energyText;
+        }
         if (waveRewardText == null && moneyText != null)
         {
             GameObject rewardObject = new GameObject("WaveRewardText", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
@@ -41,6 +49,32 @@ public class TopBarDatabaseUI : MonoBehaviour
             waveRewardText.alignment = moneyText.alignment;
             generatedRewardText = waveRewardText;
         }
+    }
+
+    /// <summary>Matches a resource label to the existing HUD layout and text style.</summary>
+    private static TMP_Text CreateResourceLabel(string labelName, TMP_Text template, int siblingIndex)
+    {
+        GameObject labelObject = new GameObject(labelName, typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(TextMeshProUGUI), typeof(LayoutElement));
+        labelObject.transform.SetParent(template.transform.parent, false);
+        labelObject.transform.SetSiblingIndex(siblingIndex);
+        TMP_Text label = labelObject.GetComponent<TMP_Text>();
+        label.font = template.font;
+        label.fontSize = template.fontSize;
+        label.fontStyle = template.fontStyle;
+        label.color = template.color;
+        label.alignment = template.alignment;
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 24f;
+        label.fontSizeMax = template.fontSize;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.raycastTarget = false;
+        LayoutElement layout = labelObject.GetComponent<LayoutElement>();
+        LayoutElement sourceLayout = template.GetComponent<LayoutElement>();
+        layout.preferredWidth = sourceLayout != null ? sourceLayout.preferredWidth : 250f;
+        layout.preferredHeight = sourceLayout != null ? sourceLayout.preferredHeight : 60f;
+        return label;
     }
 
     private void OnEnable()
@@ -104,5 +138,6 @@ public class TopBarDatabaseUI : MonoBehaviour
     {
         database?.Dispose();
         if (generatedRewardText != null) Destroy(generatedRewardText.gameObject);
+        if (generatedEnergyText != null) Destroy(generatedEnergyText.gameObject);
     }
 }

@@ -121,6 +121,7 @@ public class GuestWaveTester : MonoBehaviour
     {
         if (debugDatabase == null) return;
         debugDatabase.AddCurrency(DebugPlayerId, "ENERGY", 3, "DEV_TEST_ENERGY_GRANT");
+        controller?.NotifyExternalCurrencyChange();
         int balance = debugDatabase.GetCurrencyAmount(DebugPlayerId, "ENERGY");
         lastDebugAction = $"Development test grant: +3 Energy. Current balance: {balance}.";
         Debug.Log(lastDebugAction, this);

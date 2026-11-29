@@ -62,8 +62,9 @@ public class GuestWaveUI : MonoBehaviour
         switch (controller.CurrentState)
         {
             case GuestWaveState.Ready:
-                waveStatusText.text = "Wave: Ready";
-                startWaveButton.interactable = true;
+                bool hasNextWave = controller.CurrentWaveDefinition != null;
+                waveStatusText.text = hasNextWave ? "Wave: Ready" : "All waves complete";
+                startWaveButton.interactable = hasNextWave;
                 break;
 
             case GuestWaveState.Active:
