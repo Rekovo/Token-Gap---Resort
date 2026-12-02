@@ -228,7 +228,7 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
         label.color = new Color(0.75f, 0.90f, 0.82f);
     }
 
-    private static Button AddButton(string name, RectTransform parent, Vector2 position,
+    internal static Button AddButton(string name, RectTransform parent, Vector2 position,
         Vector2 size, string label, Color color)
     {
         GameObject buttonObject = new GameObject(name,

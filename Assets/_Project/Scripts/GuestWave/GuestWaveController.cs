@@ -44,6 +44,8 @@ public class GuestWaveController : MonoBehaviour
     public event Action<ResortNeed, WaveNeedStatus, int> OnNeedStatusChanged;
     public event Action<ServicePerformance> OnServicePerformanceChanged;
     public event Action<BuildingUpgradeInfo> OnBuildingUpgraded;
+    public event Action<string> OnBuildingPurchased;
+    public string PlayerId => playerId;
     public event Action OnCurrencyChanged;
     public int TotalGuests { get; private set; }
     public WaveCompletionResult LatestCompletedResult { get; private set; }
@@ -397,13 +399,24 @@ public class GuestWaveController : MonoBehaviour
     /// <summary>Unlocks a purchased service and assigns its one new Worker in the same save transaction.</summary>
     public bool TryUnlockServiceBuilding(string buildingKey)
     {
-        if (database == null || CurrentState == GuestWaveState.Active || CurrentState == GuestWaveState.Resolving
-            || CurrentState == GuestWaveState.Paused) return false;
+        if (database == null || !IsBuildingUpgradePhase) return false;
         int coinCost = GetBuildingUnlockCost(buildingKey);
         if (coinCost < 0 || !database.TryUnlockBuilding(playerId, buildingKey, coinCost)) return false;
+        OnBuildingPurchased?.Invoke(buildingKey);
         OnCurrencyChanged?.Invoke();
         RefreshBuildingPerformance(buildingKey);
         return true;
+    }
+
+    public bool IsAreaEligible(string buildingKey) =>
+        database != null && database.IsAreaEligible(playerId, buildingKey);
+
+    public int GetAreaUnlockWave(string buildingKey) => database?.GetAreaUnlockWave(buildingKey) ?? 0;
+
+    public bool CanPurchaseArea(string buildingKey)
+    {
+        int cost = GetBuildingUnlockCost(buildingKey);
+        return IsBuildingUpgradePhase && cost >= 0 && IsAreaEligible(buildingKey) && CurrentCoins >= cost;
     }
 
     /// <summary>Whether the selected unlocked building can be upgraded in a preparation or post-wave phase.</summary>
@@ -465,8 +478,18 @@ public class GuestWaveController : MonoBehaviour
         if (balanceConfig == null) return waveDefinition;
         int nextWaveNumber = database != null ? database.GetHighestWaveCompleted(playerId) + 1 : 1;
         WaveDefinition configured = balanceConfig.GetWaveDefinition(nextWaveNumber);
-        if (configured != null) return configured;
-        return waveDefinition != null && waveDefinition.WaveNumber == nextWaveNumber ? waveDefinition : null;
+        if (configured == null && waveDefinition != null && waveDefinition.WaveNumber == nextWaveNumber)
+            configured = waveDefinition;
+        if (configured != null && (nextWaveNumber == 4 || nextWaveNumber == 7))
+        {
+            WaveDefinition previous = balanceConfig.GetWaveDefinition(nextWaveNumber - 1);
+            if (!configured.ValidateServiceDebut(previous, out string error))
+            {
+                Debug.LogError(error, configured);
+                return null;
+            }
+        }
+        return configured;
     }
 
     private void ScheduleSuddenRushIfDue(float deltaTime)

@@ -89,6 +89,8 @@ public class UIManager : MonoBehaviour
 
     public void OpenBuildMenu()
     {
+        if (!buildMenuPanel.TryGetComponent<AreaPurchasePanel>(out _))
+            buildMenuPanel.AddComponent<AreaPurchasePanel>().Initialize(waveController);
         OpenMenu(buildMenuPanel);
     }
 

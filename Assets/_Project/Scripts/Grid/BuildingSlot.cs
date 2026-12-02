@@ -23,7 +23,9 @@ public class BuildingSlot : MonoBehaviour
     public bool HasWorker => PersistedState != null && PersistedState.workers_assigned > 0;
     public int Level => PersistedState != null ? PersistedState.level : 0;
     private ResortDatabase database;
-    private Renderer[] visualRenderers;
+    private string PlayerId => waveController != null ? waveController.PlayerId : "test-player-001";
+    private BuildingAppearance appearance;
+    private Renderer modelRenderer;
     private MaterialPropertyBlock propBlock;
     private static readonly int BaseColorID = Shader.PropertyToID("_BaseColor"); // URP
     private static readonly int ColorID = Shader.PropertyToID("_Color"); // Standard
@@ -35,12 +37,16 @@ public class BuildingSlot : MonoBehaviour
     {
         if (waveController == null) waveController = FindAnyObjectByType<GuestWaveController>();
         ResolveVisualRoot();
-        if (waveController != null) waveController.OnBuildingUpgraded += HandleBuildingUpgraded;
+        if (waveController != null)
+        {
+            waveController.OnBuildingUpgraded += HandleBuildingUpgraded;
+            waveController.OnBuildingPurchased += HandleBuildingPurchased;
+        }
 
         if (!string.IsNullOrWhiteSpace(buildingKey))
         {
             database = new ResortDatabase();
-            database.CreateNewPlayer("test-player-001");
+            database.CreateNewPlayer(PlayerId);
             RefreshPersistedState();
             if (PersistedState == null)
                 Debug.LogWarning($"{name}: no saved building state found for key '{buildingKey}'.", this);
@@ -81,7 +87,7 @@ public class BuildingSlot : MonoBehaviour
             && controller.CurrentState != GuestWaveState.Active
             && controller.CurrentState != GuestWaveState.Resolving)
             return false;
-        if (!database.MoveWorker("test-player-001", buildingKey, target.buildingKey)) return false;
+        if (!database.MoveWorker(PlayerId, buildingKey, target.buildingKey)) return false;
         RefreshPersistedState();
         target.RefreshPersistedState();
 
@@ -100,13 +106,7 @@ public class BuildingSlot : MonoBehaviour
     {
         if (database == null || IsUnlocked || string.IsNullOrWhiteSpace(buildingKey)) return false;
         GuestWaveController controller = waveController != null ? waveController : FindAnyObjectByType<GuestWaveController>();
-        bool succeeded = controller != null
-            && controller.TryUnlockServiceBuilding(buildingKey);
-        if (!succeeded) return false;
-
-        RefreshPersistedState();
-        GetComponent<BuildingWorkerIndicator>()?.RefreshFromSave();
-        return true;
+        return controller != null && controller.TryUnlockServiceBuilding(buildingKey);
     }
 
     public int UpgradeCoinCost => waveController != null
@@ -129,44 +129,57 @@ public class BuildingSlot : MonoBehaviour
         PlayUpgradePulse();
     }
 
+    private void HandleBuildingPurchased(string key)
+    {
+        if (key != buildingKey) return;
+        RefreshPersistedState();
+        GetComponent<BuildingWorkerIndicator>()?.RefreshFromSave();
+        PlayUpgradePulse();
+    }
+
     public void RefreshPersistedState()
     {
         if (database == null || string.IsNullOrWhiteSpace(buildingKey)) return;
         int previousLevel = Level;
-        PersistedState = database.GetBuildingState("test-player-001", buildingKey);
-        if (previousLevel != Level) ApplyLevelAppearance();
+        bool previouslyOwned = IsUnlocked;
+        PersistedState = database.GetBuildingState(PlayerId, buildingKey);
+        if (previousLevel == Level && previouslyOwned == IsUnlocked) return;
+        if (visualRoot == null) return;
+        if (upgradePulse != null)
+        {
+            StopCoroutine(upgradePulse);
+            upgradePulse = null;
+            visualRoot.localScale = visualBaseScale;
+        }
+        appearance ??= new BuildingAppearance(visualRoot);
+        appearance.Show(buildingKey, IsUnlocked, Level);
+        ApplyHighlight();
     }
 
     public void SetHighlight(bool active)
     {
         if (highlighted == active) return;
         highlighted = active;
-        ApplyLevelAppearance();
+        ApplyHighlight();
     }
 
-    private void ApplyLevelAppearance()
+    private void ApplyHighlight()
     {
-        if (visualRenderers == null)
-        {
-            visualRenderers = GetComponentsInChildren<Renderer>(true);
-            propBlock = new MaterialPropertyBlock();
-        }
-
+        if (modelRenderer == null) return;
+        propBlock ??= new MaterialPropertyBlock();
+        modelRenderer.GetPropertyBlock(propBlock);
         Color tint = highlighted ? Color.gray : Color.white;
-
-        foreach (Renderer r in visualRenderers)
-        {
-            r.GetPropertyBlock(propBlock);
-            propBlock.SetColor(BaseColorID, tint);
-            propBlock.SetColor(ColorID, tint);
-            r.SetPropertyBlock(propBlock);
-        }
+        propBlock.SetColor(BaseColorID, tint);
+        propBlock.SetColor(ColorID, tint);
+        modelRenderer.SetPropertyBlock(propBlock);
     }
 
     private void ResolveVisualRoot()
     {
         if (visualRoot == null) visualRoot = transform.Find("Visual");
-        if (visualRoot != null) visualBaseScale = visualRoot.localScale;
+        if (visualRoot == null) return;
+        visualBaseScale = visualRoot.localScale;
+        modelRenderer = visualRoot.GetComponentInChildren<MeshRenderer>();
     }
 
     private void PlayUpgradePulse()
@@ -202,7 +215,11 @@ public class BuildingSlot : MonoBehaviour
 
     void OnDestroy()
     {
-        if (waveController != null) waveController.OnBuildingUpgraded -= HandleBuildingUpgraded;
+        if (waveController != null)
+        {
+            waveController.OnBuildingUpgraded -= HandleBuildingUpgraded;
+            waveController.OnBuildingPurchased -= HandleBuildingPurchased;
+        }
         if (grid != null && grid.Data != null) grid.Data.Remove(this);
         database?.Dispose();
     }
