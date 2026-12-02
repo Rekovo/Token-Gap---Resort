@@ -7,18 +7,30 @@ using UnityEngine;
 public class ResortDatabase : IDisposable
 {
     private readonly SQLiteConnection db;
+    internal static string RegularSavePath => Path.Combine(Application.persistentDataPath, "ResortEmpire.db");
 
     public ResortDatabase(string pathOverride = null)   //override = temp file for tests
     {
-        string path = pathOverride ??
-            Path.Combine(Application.persistentDataPath, "ResortEmpire.db");
-        db = new SQLiteConnection(path);
+#if UNITY_EDITOR
+        pathOverride ??= ResortProgressionTester.ActiveTestPath;
+#endif
+        db = new SQLiteConnection(pathOverride ?? RegularSavePath);
 
         db.ExecuteScalar<string>("PRAGMA journal_mode=WAL;");
         db.Execute("PRAGMA foreign_keys = ON;");
 
         Migrate();
     }
+
+#if UNITY_EDITOR
+    internal static void CreateFundedTestSave(string path, string playerId, int nextWave)
+    {
+        using var fresh = new ResortDatabase(":memory:");
+        fresh.CreateNewPlayer(playerId, startingCoins: 15000);
+        fresh.db.Execute("UPDATE PLAYER SET highest_wave_completed = ? WHERE player_id = ?", nextWave - 1, playerId);
+        fresh.db.Backup(path);
+    }
+#endif
 
     private static readonly string[][] Migrations =
     {
@@ -367,6 +379,19 @@ public class ResortDatabase : IDisposable
         return moved;
     }
 
+    // Eligibility is independent of the current balance. The Build panel can show an
+    // available area while the player saves up, including after a later wave.
+    public int GetAreaUnlockWave(string buildingKey) => db.ExecuteScalar<int>(
+        "SELECT unlock_wave FROM BUILDING_DEFINITION WHERE building_key = ?", buildingKey);
+
+    public bool IsAreaEligible(string playerId, string buildingKey) =>
+        db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM BUILDING_STATE s
+            JOIN BUILDING_DEFINITION d ON d.building_key = s.building_key
+            JOIN PLAYER p ON p.player_id = s.player_id
+            WHERE s.player_id = ? AND s.building_key = ? AND s.is_unlocked = 0
+              AND d.unlock_wave > 1 AND p.highest_wave_completed >= d.unlock_wave",
+            playerId, buildingKey) == 1;
+
     /// <summary>Purchases an unlocked-by-progression service and places its new Worker atomically.</summary>
     public bool TryUnlockBuilding(string playerId, string buildingKey, int coinCost)
     {
@@ -374,14 +399,7 @@ public class ResortDatabase : IDisposable
         bool unlocked = false;
         db.RunInTransaction(() =>
         {
-            int requiredWave = db.ExecuteScalar<int>(
-                "SELECT unlock_wave FROM BUILDING_DEFINITION WHERE building_key = ?", buildingKey);
-            int wasUnlocked = db.ExecuteScalar<int>(
-                "SELECT is_unlocked FROM BUILDING_STATE WHERE player_id = ? AND building_key = ?", playerId, buildingKey);
-            if (requiredWave <= 1 || wasUnlocked != 0) return;
-
-            int highestWave = GetHighestWaveCompleted(playerId);
-            if (highestWave < requiredWave) return;
+            if (!IsAreaEligible(playerId, buildingKey)) return;
 
             int unlockedCount = db.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM BUILDING_STATE WHERE player_id = ? AND is_unlocked = 1", playerId);
@@ -400,7 +418,9 @@ public class ResortDatabase : IDisposable
 
             int changed = db.Execute("UPDATE BUILDING_STATE SET is_unlocked = 1, level = 1, workers_assigned = 1 WHERE player_id = ? AND building_key = ? AND is_unlocked = 0 AND worker_slots = 1",
                 playerId, buildingKey);
-            if (changed == 1) unlocked = true;
+            if (changed != 1)
+                throw new InvalidOperationException("Area purchase could not assign the bundled Worker.");
+            unlocked = true;
         });
         return unlocked;
     }

@@ -307,7 +307,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         if (target == null)
         {
             buildingTitle.text = "Choose a service building";
-            buildingDetails.text = "Tap an unstaffed building on the island to view its capacity and staffing.";
+            buildingDetails.text = "Tap an open building on the island to view its seats and staffing.";
             workerState.text = string.Empty;
         }
         else
@@ -322,7 +322,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
                 && rate.ServiceRatePerSecond > 0f)
                 performance = (rate.Utilization * 100f).ToString("0") + "% speed  •  "
                     + (1f / rate.ServiceRatePerSecond).ToString("0.0") + "s / unit / place";
-            buildingDetails.text = "Capacity: " + places + " places  •  " + performance;
+            buildingDetails.text = places + " service seats  •  " + performance;
             workerState.text = target.HasWorker ? "Current Worker: assigned" : "Current Worker: none";
             workerState.color = target.HasWorker ? new Color(0.49f, 0.83f, 0.58f)
                 : new Color(1f, 0.72f, 0.4f);

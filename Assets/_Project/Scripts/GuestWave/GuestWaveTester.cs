@@ -7,8 +7,11 @@ public class GuestWaveTester : MonoBehaviour
     [SerializeField] private GuestWaveController controller;
 
 #if UNITY_EDITOR
-    private const string DebugPlayerId = "test-player-001";
+    private string DebugPlayerId => controller.PlayerId;
     private static readonly ResortNeed[] AllNeeds = (ResortNeed[])Enum.GetValues(typeof(ResortNeed));
+    private static readonly string[] TestWaves = { "1", "2", "3", "4", "5", "6", "7", "8" };
+    private int testWave = 4;
+    private bool testActionPending;
     private ResortDatabase debugDatabase;
     private bool showDebugOverlay = true;
     private string lastDebugAction = "Ready. Start a wave with 1.";
@@ -19,6 +22,7 @@ public class GuestWaveTester : MonoBehaviour
     private void Awake()
     {
         if (controller == null) controller = FindAnyObjectByType<GuestWaveController>();
+        if (controller == null) return;
         debugDatabase = new ResortDatabase();
         debugDatabase.CreateNewPlayer(DebugPlayerId);
     }
@@ -231,7 +235,8 @@ public class GuestWaveTester : MonoBehaviour
         string poolStatus = pool == null ? "Pool slot missing"
             : pool.IsUnlocked ? (pool.HasWorker ? "Pool purchased / staffed" : "Pool purchased / unstaffed")
             : "Pool not purchased";
-        staffingReadout = $"{assignedWorkers} Workers / {availableBuildings} available buildings; " +
+        int completed = debugDatabase.GetHighestWaveCompleted(DebugPlayerId);
+        staffingReadout = $"Waves completed: {completed}\n{assignedWorkers} Workers / {availableBuildings} available buildings; " +
             $"{availableBuildings - assignedWorkers} unstaffed. {poolStatus}.";
         nextStaffingReadoutTime = Time.unscaledTime + 0.25f;
         return staffingReadout;
@@ -258,6 +263,7 @@ public class GuestWaveTester : MonoBehaviour
             "QA / DEVELOPMENT ONLY", GUI.skin.window);
         debugScroll = GUILayout.BeginScrollView(debugScroll);
         GUILayout.Label("QA / DEVELOPMENT ONLY — F2 hides this panel");
+        DrawProgressionTester();
         GUILayout.Label($"Wave: {controller.CurrentState}   Energy: {GetEnergyBalance()}   Coins: {GetCoinBalance()}");
         GUILayout.Label("1 start | R move Worker | G +3 Energy | Q Drinks boost | 6 pause | 7 resume");
         GUILayout.Label("T prepare Pool purchase test | P purchase Pool");
@@ -288,6 +294,57 @@ public class GuestWaveTester : MonoBehaviour
         GUILayout.Label(controller.ServiceDiagnostics);
         GUILayout.EndScrollView();
         GUILayout.EndArea();
+    }
+
+    private void DrawProgressionTester()
+    {
+        bool testing = ResortProgressionTester.IsTesting;
+        bool betweenWaves = controller.CurrentState == GuestWaveState.Ready || controller.CurrentState == GuestWaveState.Completed;
+        GUILayout.Label(testing ? "Test save active" : "Regular save active · choose a test below to experiment");
+        GUILayout.Label("Starting wave for a fresh test · 15,000 Coins");
+        testWave = GUILayout.SelectionGrid(testWave - 1, TestWaves, TestWaves.Length) + 1;
+        using (new UnityEditor.EditorGUI.DisabledScope(testActionPending || (!testing && !betweenWaves)))
+        {
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button($"Start Wave {testWave} test")) QueueTestAction(ProgressionTestAction.StartPreset);
+            if (testing)
+            {
+                if (GUILayout.Button("Return to regular save")) QueueTestAction(ProgressionTestAction.ReturnToRegular);
+            }
+            else if (GUILayout.Button("Test a copy of my save")) QueueTestAction(ProgressionTestAction.CopyRegular);
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            using (new UnityEditor.EditorGUI.DisabledScope(!testing || !betweenWaves))
+                if (GUILayout.Button("Save checkpoint")) QueueTestAction(ProgressionTestAction.SaveCheckpoint);
+            using (new UnityEditor.EditorGUI.DisabledScope(!ResortProgressionTester.HasCheckpoint))
+                if (GUILayout.Button("Restore checkpoint")) QueueTestAction(ProgressionTestAction.RestoreCheckpoint);
+            GUILayout.EndHorizontal();
+        }
+        if (testing) GUILayout.Label("Save between waves. Restore to retry purchases, upgrades or a wave.");
+        else if (!betweenWaves) GUILayout.Label("Start a test between waves.");
+    }
+
+    private void QueueTestAction(ProgressionTestAction action)
+    {
+        if (testActionPending) return;
+        testActionPending = true;
+        // Reload outside the IMGUI event so the old panel finishes drawing first.
+        UnityEditor.EditorApplication.delayCall += () =>
+        {
+            if (this == null || !Application.isPlaying) return;
+            try
+            {
+                ResortProgressionTester.Run(action, controller, testWave);
+                if (action == ProgressionTestAction.SaveCheckpoint)
+                    lastDebugAction = "Checkpoint saved. Restore it to retry from this point.";
+            }
+            catch (Exception error)
+            {
+                lastDebugAction = "Progression test failed: " + error.Message;
+                Debug.LogWarning(lastDebugAction, this);
+            }
+            finally { testActionPending = false; }
+        };
     }
 
     private int GetEnergyBalance() => debugDatabase != null

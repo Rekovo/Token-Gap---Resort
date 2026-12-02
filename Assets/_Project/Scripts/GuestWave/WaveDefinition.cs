@@ -37,6 +37,49 @@ public sealed class WaveDefinition : ScriptableObject
         get { int total = Mathf.Max(0, suddenRushUnits); if (demands != null) foreach (var demand in demands) total += Mathf.Max(0, demand.units); return total; }
     }
 
+    // The soft debut is authored in the table. Validate both columns before the
+    // ownership filter is applied, even when the player postponed the purchase.
+    public bool ValidateServiceDebut(WaveDefinition previous, out string error)
+    {
+        error = null;
+        if (waveNumber != 4 && waveNumber != 7) return true;
+        ResortNeed debut = waveNumber == 4 ? ResortNeed.Relax : ResortNeed.OceanView;
+        int debutUnits = waveNumber == 4 ? 8 : 10;
+        if (previous == null || previous.WaveNumber != waveNumber - 1)
+        {
+            error = $"Wave {waveNumber} needs its preceding wave to validate the service debut.";
+            return false;
+        }
+        foreach (ResortNeed need in Enum.GetValues(typeof(ResortNeed)))
+        {
+            int before = previous.ScriptedUnits(need);
+            int now = ScriptedUnits(need);
+            bool valid = now == before && now > 0;
+            if (need == debut) valid = before == 0 && now == debutUnits;
+            if (need == ResortNeed.OceanView && debut == ResortNeed.Relax) valid = before == 0 && now == 0;
+            if (valid) continue;
+            error = $"Invalid Wave {waveNumber} debut for {need} (previous {before}, current {now}). " +
+                $"Only {debut} should be introduced, with {debutUnits} units.";
+            return false;
+        }
+        return true;
+    }
+
+    private int ScriptedUnits(ResortNeed need)
+    {
+        if (demands == null) return -1;
+        int units = 0;
+        bool seen = false;
+        foreach (NeedDemand demand in demands)
+        {
+            if (demand.need != need) continue;
+            if (seen || demand.units < 0) return -1;
+            units = demand.units;
+            seen = true;
+        }
+        return units;
+    }
+
     private void OnValidate()
     {
         if (demands == null || demands.Length == 0)
