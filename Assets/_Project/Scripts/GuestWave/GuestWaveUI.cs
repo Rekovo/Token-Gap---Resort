@@ -51,6 +51,8 @@ public class GuestWaveUI : MonoBehaviour
     {
         if (startWaveButton != null && controller != null)
             startWaveButton.onClick.AddListener(controller.StartWaveFromButton);
+        // All startup load attempts have completed by Start, regardless of Awake order.
+        UpdateWaveUI();
     }
 
     private void UpdateWaveUI()
@@ -59,6 +61,13 @@ public class GuestWaveUI : MonoBehaviour
             return;
 
         if (waveStatusText == null || startWaveButton == null) return;
+        if (!string.IsNullOrEmpty(controller.SaveLoadError))
+        {
+            waveStatusText.text = "Save unavailable";
+            if (waveResultText != null) waveResultText.text = controller.SaveLoadError;
+            startWaveButton.interactable = false;
+            return;
+        }
         switch (controller.CurrentState)
         {
             case GuestWaveState.Ready:

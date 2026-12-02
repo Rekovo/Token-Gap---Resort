@@ -16,10 +16,24 @@ public class ResortDatabase : IDisposable
 #endif
         db = new SQLiteConnection(pathOverride ?? RegularSavePath);
 
-        db.ExecuteScalar<string>("PRAGMA journal_mode=WAL;");
-        db.Execute("PRAGMA foreign_keys = ON;");
-
-        Migrate();
+        try
+        {
+            // Refuse a damaged/newer save before making any schema changes.
+            if (db.ExecuteScalar<string>("PRAGMA quick_check;") != "ok")
+                throw new InvalidDataException("The resort save failed its integrity check.");
+            int version = db.ExecuteScalar<int>("PRAGMA user_version;");
+            if (version < 0 || version > Migrations.Length)
+                throw new InvalidDataException("This resort save requires a different game version.");
+            db.ExecuteScalar<string>("PRAGMA journal_mode=WAL;");
+            db.Execute("PRAGMA foreign_keys = ON;");
+            Migrate();
+            ValidateSavedProgression();
+        }
+        catch
+        {
+            db.Close();
+            throw; // Never replace a failed save with a new player or starting resources.
+        }
     }
 
 #if UNITY_EDITOR
@@ -171,6 +185,8 @@ public class ResortDatabase : IDisposable
 
     public void CreateNewPlayer(string playerId, int startingCoins = 100, int startingEnergy = 0)
     {
+        if (string.IsNullOrWhiteSpace(playerId)) throw new ArgumentException("Player ID is required.", nameof(playerId));
+        if (startingCoins < 0 || startingEnergy < 0) throw new ArgumentOutOfRangeException(nameof(startingCoins));
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         db.RunInTransaction(() =>
         {
@@ -186,6 +202,41 @@ public class ResortDatabase : IDisposable
                        1, initial_workers, worker_slots FROM BUILDING_DEFINITION", playerId);
         });
     }
+
+    private void ValidateSavedProgression()
+    {
+        if (db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM PLAYER WHERE
+            resort_value < 0 OR resort_value > 2147483647 OR typeof(resort_value) <> 'integer'
+            OR highest_wave_completed < 0 OR highest_wave_completed >= 2147483647
+            OR typeof(highest_wave_completed) <> 'integer'") != 0
+            || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM CURRENCY_BALANCE WHERE
+                amount < 0 OR amount > 2147483647 OR typeof(amount) <> 'integer'") != 0
+            || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM BUILDING_STATE s
+                LEFT JOIN BUILDING_DEFINITION d ON d.building_key = s.building_key
+                WHERE d.building_key IS NULL OR s.level NOT BETWEEN 1 AND 3
+                OR typeof(s.level) <> 'integer' OR s.is_unlocked NOT IN (0,1)
+                OR s.worker_slots <> 1 OR s.workers_assigned NOT IN (0,1)
+                OR (s.is_unlocked = 0 AND s.workers_assigned <> 0)
+                OR (d.unlock_wave = 1 AND s.is_unlocked <> 1)
+                OR s.need_key IS NULL OR s.need_key <> d.need_key") != 0
+            || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM PLAYER p WHERE
+                (SELECT COUNT(*) FROM CURRENCY_BALANCE c WHERE c.player_id = p.player_id
+                    AND c.currency_code IN ('COINS','ENERGY')) <> 2
+                OR (SELECT COUNT(*) FROM BUILDING_STATE s WHERE s.player_id = p.player_id)
+                    <> (SELECT COUNT(*) FROM BUILDING_DEFINITION)
+                OR (SELECT SUM(s.workers_assigned) FROM BUILDING_STATE s WHERE s.player_id = p.player_id)
+                    <> (SELECT COUNT(*) - 1 FROM BUILDING_STATE s WHERE s.player_id = p.player_id AND s.is_unlocked = 1)") != 0
+            || db.Query<ForeignKeyProblem>("PRAGMA foreign_key_check;").Count != 0)
+            throw new InvalidDataException("Saved resort progression is invalid. The original save has been preserved.");
+    }
+
+    private sealed class ForeignKeyProblem { public string table { get; set; } }
+
+    public int GetResortValue(string playerId) => db.ExecuteScalar<int>(
+        "SELECT resort_value FROM PLAYER WHERE player_id = ?", playerId);
+
+    // Eligibility remains derived from ownership and completed milestones, including Later choices.
+    public int GetNextWaveNumber(string playerId) => checked(GetHighestWaveCompleted(playerId) + 1);
 
     public int GetCurrencyAmount(string playerId, string currencyCode)
     {
@@ -230,9 +281,10 @@ public class ResortDatabase : IDisposable
     /// completion token makes retries/reopening the same result idempotent, while a
     /// replayed wave can use a fresh token and receive a new reward.
     /// </summary>
-    public bool RecordWaveCompletionOnce(string playerId, WaveCompletionResult result)
+    public bool RecordWaveCompletionOnce(string playerId, WaveCompletionResult result, int resortValueGain = 0)
     {
         ValidateWaveResult(result);
+        if (resortValueGain < 0) throw new ArgumentOutOfRangeException(nameof(resortValueGain));
         bool recorded = false;
         db.RunInTransaction(() =>
         {
@@ -251,6 +303,8 @@ public class ResortDatabase : IDisposable
             if (inserted != 1) throw new InvalidOperationException("Completed wave could not be saved.");
 
             long waveRunId = db.ExecuteScalar<long>("SELECT last_insert_rowid();");
+            IncreaseResortValue(playerId, resortValueGain);
+            db.Execute("UPDATE WAVE_RUN SET resort_value_gain = ? WHERE wave_run_id = ?", resortValueGain, waveRunId);
             foreach (WaveNeedPerformance service in result.Services)
                 db.Execute(@"INSERT INTO WAVE_NEED_RESULT
                     (wave_run_id, need_key, demand_total, units_served, avg_contribution_pct, bottleneck_seconds)
@@ -393,9 +447,10 @@ public class ResortDatabase : IDisposable
             playerId, buildingKey) == 1;
 
     /// <summary>Purchases an unlocked-by-progression service and places its new Worker atomically.</summary>
-    public bool TryUnlockBuilding(string playerId, string buildingKey, int coinCost)
+    public bool TryUnlockBuilding(string playerId, string buildingKey, int coinCost, int resortValueGain = 0)
     {
         if (coinCost < 0) throw new ArgumentOutOfRangeException(nameof(coinCost));
+        if (resortValueGain < 0) throw new ArgumentOutOfRangeException(nameof(resortValueGain));
         bool unlocked = false;
         db.RunInTransaction(() =>
         {
@@ -420,24 +475,29 @@ public class ResortDatabase : IDisposable
                 playerId, buildingKey);
             if (changed != 1)
                 throw new InvalidOperationException("Area purchase could not assign the bundled Worker.");
+            IncreaseResortValue(playerId, resortValueGain);
             unlocked = true;
         });
         return unlocked;
     }
 
-    public bool TryUpgradeBuilding(string playerId, string buildingKey, int coinCost)
+    public bool TryUpgradeBuilding(string playerId, string buildingKey, int coinCost,
+        int resortValueGain = 0, int? expectedLevel = null)
     {
         if (coinCost < 0) throw new ArgumentOutOfRangeException(nameof(coinCost));
+        if (resortValueGain < 0) throw new ArgumentOutOfRangeException(nameof(resortValueGain));
         bool upgraded = false;
         db.RunInTransaction(() =>
         {
             int level = db.ExecuteScalar<int>("SELECT level FROM BUILDING_STATE WHERE player_id = ? AND building_key = ? AND is_unlocked = 1", playerId, buildingKey);
             if (level < 1 || level >= 3) return;
+            if (expectedLevel.HasValue && level != expectedLevel.Value) return;
             int changed = db.Execute("UPDATE CURRENCY_BALANCE SET amount = amount - ? WHERE player_id = ? AND currency_code = 'COINS' AND amount >= ?", coinCost, playerId, coinCost);
             if (changed != 1) return;
             int levelChanged = db.Execute("UPDATE BUILDING_STATE SET level = level + 1 WHERE player_id = ? AND building_key = ? AND is_unlocked = 1 AND level = ? AND level < 3", playerId, buildingKey, level);
             if (levelChanged != 1)
                 throw new InvalidOperationException("Building level changed during upgrade transaction.");
+            IncreaseResortValue(playerId, resortValueGain);
             if (coinCost > 0)
                 db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, created_at) VALUES (?, 'COINS', ?, 'BUILDING_UPGRADE', ?)", playerId, -coinCost, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             upgraded = true;
@@ -449,6 +509,14 @@ public class ResortDatabase : IDisposable
     {
         var rows = db.Query<BuildingStateRecord>("SELECT * FROM BUILDING_STATE WHERE player_id = ? AND building_key = ?", playerId, buildingKey);
         return rows.Count == 0 ? null : rows[0];
+    }
+
+    // Called only inside the qualifying event's transaction. No spend/decrease API exists.
+    private void IncreaseResortValue(string playerId, int amount)
+    {
+        int changed = db.Execute(@"UPDATE PLAYER SET resort_value = resort_value + ?
+            WHERE player_id = ? AND resort_value <= ?", amount, playerId, int.MaxValue - amount);
+        if (changed != 1) throw new InvalidOperationException("Resort Value could not be saved or exceeds its supported range.");
     }
 
     public int GetSchemaVersion() => db.ExecuteScalar<int>("PRAGMA user_version;");

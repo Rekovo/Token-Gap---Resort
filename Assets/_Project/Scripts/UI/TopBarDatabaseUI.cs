@@ -18,6 +18,8 @@ public class TopBarDatabaseUI : MonoBehaviour
     private void EnsureDatabase()
     {
         if (database != null) return;
+        if (waveController == null) waveController = FindAnyObjectByType<GuestWaveController>();
+        if (waveController != null) playerId = waveController.PlayerId;
         database = new ResortDatabase();
         database.CreateNewPlayer(playerId);
     }

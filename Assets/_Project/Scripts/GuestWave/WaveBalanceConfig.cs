@@ -41,6 +41,24 @@ public sealed class WaveBalanceConfig : ScriptableObject
     [SerializeField] private int[] energyRewardsByRating = { 0, 1, 2, 3, 5, 5 };
 
     public float WaveTimer => waveTimer;
+    [Header("Resort Value — provisional team formula")]
+    [Tooltip("TEAM ASSUMPTION: prototype prestige contributions; the studio documents do not specify an exact formula.")]
+    [SerializeField, Min(0)] private int resortValueBuildingPurchase = 200;
+    [SerializeField, Min(0)] private int resortValueLevel2 = 100;
+    [SerializeField, Min(0)] private int resortValueLevel3 = 200;
+    [SerializeField, Min(0)] private int resortValuePerRatingTier = 10;
+
+    public int ResortValueBuildingPurchase => CheckedResortValue(resortValueBuildingPurchase);
+    public int ResortValueForUpgrade(int targetLevel) => targetLevel == 2
+        ? CheckedResortValue(resortValueLevel2) : targetLevel == 3
+            ? CheckedResortValue(resortValueLevel3) : throw new ArgumentOutOfRangeException(nameof(targetLevel));
+    public int ResortValueForWave(int rating)
+    {
+        if (rating < 1 || rating > 6) throw new ArgumentOutOfRangeException(nameof(rating));
+        return checked(CheckedResortValue(resortValuePerRatingTier) * rating);
+    }
+    private static int CheckedResortValue(int value) => value >= 0 ? value
+        : throw new InvalidOperationException("Resort Value contributions cannot be negative.");
     public WaveDefinition GetWaveDefinition(int waveNumber)
     {
         if (scriptedWaves == null) return null;
@@ -95,6 +113,9 @@ public sealed class WaveBalanceConfig : ScriptableObject
 
     private void OnValidate()
     {
+        if (resortValueBuildingPurchase < 0 || resortValueLevel2 < 0 || resortValueLevel3 < 0
+            || resortValuePerRatingTier < 0 || resortValuePerRatingTier > int.MaxValue / 6)
+            Debug.LogError("Provisional Resort Value contributions must be non-negative and fit the supported rating range.", this);
         if (scriptedWaves == null || scriptedWaves.Length != 8)
             Debug.LogError("The prototype balance config must reference all eight scripted waves.", this);
         else
