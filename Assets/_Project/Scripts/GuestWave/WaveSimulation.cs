@@ -322,11 +322,21 @@ public sealed class WaveSimulation
         for (int i = newCapacity; i < state.ServicePlaces.Count; i++)
             if (state.ServicePlaces[i].Occupied) return false;
 
+        bool workerArrived = !state.Staffed && staffed;
         state.Capacity = newCapacity;
         state.Staffed = staffed;
         while (state.ServicePlaces.Count < state.Capacity) state.ServicePlaces.Add(new ServicePlace());
         while (state.ServicePlaces.Count > state.Capacity) state.ServicePlaces.RemoveAt(state.ServicePlaces.Count - 1);
         Dispatch(state);
+        if (workerArrived && state.Status == WaveNeedStatus.Bottleneck)
+        {
+            // A successful reassignment gives immediate recovery feedback, but
+            // the actual waiting queue still determines whether recovery lasts.
+            state.QueueGrowthSeconds = 0f;
+            state.Trend = 0;
+            state.LastQueueCount = state.Waiting;
+            SetStatus(state, WaveNeedStatus.Recovering);
+        }
         PerformanceChanged?.Invoke(CreatePerformance(state));
         Notify(state);
         return true;
@@ -372,7 +382,6 @@ public sealed class WaveSimulation
         {
             CompleteServices(state);
             Dispatch(state);
-            UpdateStatus(state, time - previousTime);
         }
 
         if (!arrivalClosed && time >= config.NeedArrivalWindow)
@@ -383,6 +392,9 @@ public sealed class WaveSimulation
         else if (!arrivalClosed)
             ArrivalProgressChanged?.Invoke(Mathf.Clamp01(time / config.NeedArrivalWindow));
 
+        // Evaluate terminal need states after closing arrivals, including when
+        // the final active service finishes on the arrival boundary itself.
+        foreach (NeedState state in needs) UpdateStatus(state, time - previousTime);
         if (arrivalClosed && AllNeedsDrained()) Complete();
         foreach (NeedState state in needs) Notify(state);
     }
@@ -521,9 +533,14 @@ public sealed class WaveSimulation
                 next = WaveNeedStatus.Recovering;
         }
 
+        SetStatus(state, next);
+    }
+
+    private void SetStatus(NeedState state, WaveNeedStatus next)
+    {
         if (next == state.Status) return;
         state.Status = next;
-        NeedStatusChanged?.Invoke(state.Need, next, queueCount);
+        NeedStatusChanged?.Invoke(state.Need, next, state.Waiting);
     }
 
     private NeedState FindNeed(ResortNeed need) => needs.Find(n => n.Need == need);

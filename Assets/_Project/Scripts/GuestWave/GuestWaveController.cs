@@ -46,6 +46,9 @@ public class GuestWaveController : MonoBehaviour
     public event Action<BuildingUpgradeInfo> OnBuildingUpgraded;
     public event Action<string> OnBuildingPurchased;
     public string PlayerId => playerId;
+    public string SaveLoadError { get; private set; }
+    public int CurrentResortValue => database != null ? database.GetResortValue(playerId) : 0;
+    public event Action<int> OnResortValueChanged;
     public event Action OnCurrencyChanged;
     public int TotalGuests { get; private set; }
     public WaveCompletionResult LatestCompletedResult { get; private set; }
@@ -115,10 +118,20 @@ public class GuestWaveController : MonoBehaviour
 
     private void Awake()
     {
+        try
+        {
         database = new ResortDatabase();
         database.CreateNewPlayer(playerId);
         WaveDefinition next = ResolveNextWaveDefinition();
         TotalGuests = next != null ? next.VisualGuestCount : 0;
+        }
+        catch (Exception exception)
+        {
+            database?.Dispose();
+            database = null;
+            SaveLoadError = "Your resort save could not be loaded. Your saved progress has been kept. Please restart with a compatible game version or contact support.";
+            Debug.LogError(SaveLoadError + "\n" + exception.Message, this);
+        }
     }
 
     private void Update()
@@ -149,6 +162,7 @@ public class GuestWaveController : MonoBehaviour
 
     public void StartWave(int guestCount)
     {
+        if (database == null || !string.IsNullOrEmpty(SaveLoadError)) return;
         if (CurrentState != GuestWaveState.Ready || guestCount <= 0) return;
         activeWaveDefinition = ResolveNextWaveDefinition();
         if (balanceConfig == null || activeWaveDefinition == null)
@@ -335,7 +349,8 @@ public class GuestWaveController : MonoBehaviour
                 finalSatisfaction, finalRating, finalCoins, energyReward, simulation.FinalTotalNeedUnits,
                 simulation.FinalCompletedNeedUnits, TotalGuests, activeWaveStartedAtUnixSeconds,
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds(), simulation.FinalNeedResults);
-            rewardRecorded = database.RecordWaveCompletionOnce(playerId, result);
+            rewardRecorded = database.RecordWaveCompletionOnce(playerId, result,
+                balanceConfig.ResortValueForWave(finalRating));
         }
         catch (Exception error)
         {
@@ -345,7 +360,11 @@ public class GuestWaveController : MonoBehaviour
         }
 
         LatestCompletedResult = result;
-        if (rewardRecorded) OnCurrencyChanged?.Invoke();
+        if (rewardRecorded)
+        {
+            OnCurrencyChanged?.Invoke();
+            OnResortValueChanged?.Invoke(CurrentResortValue);
+        }
         ChangeState(GuestWaveState.Completed);
         OnWaveResult?.Invoke(finalSatisfaction, finalRating, finalCoins);
         OnDetailedWaveResult?.Invoke(result);
@@ -399,9 +418,11 @@ public class GuestWaveController : MonoBehaviour
     /// <summary>Unlocks a purchased service and assigns its one new Worker in the same save transaction.</summary>
     public bool TryUnlockServiceBuilding(string buildingKey)
     {
-        if (database == null || !IsBuildingUpgradePhase) return false;
+        if (database == null || balanceConfig == null || !IsBuildingUpgradePhase) return false;
         int coinCost = GetBuildingUnlockCost(buildingKey);
-        if (coinCost < 0 || !database.TryUnlockBuilding(playerId, buildingKey, coinCost)) return false;
+        if (coinCost < 0 || !database.TryUnlockBuilding(playerId, buildingKey, coinCost,
+            balanceConfig.ResortValueBuildingPurchase)) return false;
+        OnResortValueChanged?.Invoke(CurrentResortValue);
         OnBuildingPurchased?.Invoke(buildingKey);
         OnCurrencyChanged?.Invoke();
         RefreshBuildingPerformance(buildingKey);
@@ -454,7 +475,9 @@ public class GuestWaveController : MonoBehaviour
         int nextLevel = before.level + 1;
         int cost = balanceConfig.BuildingUpgradeCost(nextLevel);
         if (cost < 0 || database.GetCurrencyAmount(playerId, "COINS") < cost
-            || !database.TryUpgradeBuilding(playerId, buildingKey, cost)) return false;
+            || !database.TryUpgradeBuilding(playerId, buildingKey, cost,
+                balanceConfig.ResortValueForUpgrade(nextLevel), before.level)) return false;
+        OnResortValueChanged?.Invoke(CurrentResortValue);
 
         BuildingStateRecord after = database.GetBuildingState(playerId, buildingKey);
         if (after == null || after.level != nextLevel)
@@ -475,8 +498,10 @@ public class GuestWaveController : MonoBehaviour
 
     private WaveDefinition ResolveNextWaveDefinition()
     {
+        if (database == null || !string.IsNullOrEmpty(SaveLoadError)) return null;
         if (balanceConfig == null) return waveDefinition;
-        int nextWaveNumber = database != null ? database.GetHighestWaveCompleted(playerId) + 1 : 1;
+        if (database == null) return null;
+        int nextWaveNumber = database.GetNextWaveNumber(playerId);
         WaveDefinition configured = balanceConfig.GetWaveDefinition(nextWaveNumber);
         if (configured == null && waveDefinition != null && waveDefinition.WaveNumber == nextWaveNumber)
             configured = waveDefinition;
