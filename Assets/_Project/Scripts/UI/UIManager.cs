@@ -31,6 +31,13 @@ public class UIManager : MonoBehaviour
     private Image unlockNotice;
     private TMP_Text unlockNoticeText;
     private float unlockNoticeExpiresAt;
+    private SuddenRushNotice rushNotice;
+    private RectTransform workerPanelRect;
+    private RectTransform menuCanvasRect;
+    private Vector2 workerPanelPosition;
+    private Vector3 workerPanelScale;
+    private bool IsLiveWave => waveController != null && (waveController.CurrentState == GuestWaveState.Active
+        || waveController.CurrentState == GuestWaveState.Resolving || waveController.CurrentState == GuestWaveState.Paused);
 
     public bool IsAnyMenuOpen => buildMenuPanel.activeSelf || workersMenuPanel.activeSelf
         || (guestsMenuPanel.activeSelf && (waveNeeds == null || waveNeeds.BlocksIslandInput))
@@ -43,6 +50,10 @@ public class UIManager : MonoBehaviour
         if (workerManagement == null) workerManagement = workersMenuPanel.AddComponent<WorkerManagementPanelUI>();
         waveController = FindAnyObjectByType<GuestWaveController>();
         workerManagement.Initialize(waveController);
+        workerPanelRect = (RectTransform)workersMenuPanel.transform;
+        menuCanvasRect = (RectTransform)workerPanelRect.parent;
+        workerPanelPosition = workerPanelRect.anchoredPosition;
+        workerPanelScale = workerPanelRect.localScale;
 
         waveNeeds = guestsMenuPanel.GetComponent<WaveNeedsPanelUI>();
         if (waveNeeds != null) waveNeeds.SetManagementOpener(OpenWorkersForNeed);
@@ -63,6 +74,8 @@ public class UIManager : MonoBehaviour
         resultsPanel.Initialize(waveController, ContinueAfterResults);
         CreateBottleneckNotice();
         CreateUnlockNotice();
+        if (waveController != null)
+            rushNotice = new SuddenRushNotice(workersMenuPanel.transform.parent, waveController, OpenWorkersForNeed);
     }
 
     private void Start()
@@ -80,17 +93,52 @@ public class UIManager : MonoBehaviour
             waveController.OnWaveStateChanged += HandleWaveStateChanged;
             waveController.OnWaveStarted += ClearBottleneckNotices;
             waveController.OnNeedStatusChanged += HandleNeedStatusChanged;
+            waveController.OnSuddenRush += rushNotice.Show;
+            waveController.OnServicePerformanceChanged += rushNotice.HandlePerformanceChanged;
         }
     }
 
     private void Update()
     {
+        rushNotice?.Refresh(IsAnyMenuOpen);
+        if (bottleneckNotice != null)
+        {
+            bool workersDocked = workersMenuPanel.activeInHierarchy && IsLiveWave
+                && menuCanvasRect.rect.width > menuCanvasRect.rect.height;
+            bool show = shownBottleneck.HasValue && (!IsAnyMenuOpen || workersDocked);
+            if (show)
+            {
+                RectTransform noticeRect = bottleneckNotice.rectTransform;
+                noticeRect.anchorMin = noticeRect.anchorMax = noticeRect.pivot = new Vector2(workersDocked ? 0f : 1f, 1f);
+                noticeRect.anchoredPosition = new Vector2(workersDocked ? 24f : -24f,
+                    rushNotice != null && rushNotice.IsVisible ? -268f : -116f);
+            }
+            bottleneckNotice.gameObject.SetActive(show);
+            if (shownBottleneck.HasValue && !show) noticeExpiresAt += Time.unscaledDeltaTime;
+        }
         if (shownBottleneck.HasValue && Time.unscaledTime >= noticeExpiresAt)
         {
             HideBottleneckNotice();
             ShowNextBottleneckNotice();
         }
         UpdateUnlockNotice();
+    }
+
+    private void LateUpdate()
+    {
+        if (!workersMenuPanel.activeInHierarchy) return;
+        Rect canvas = menuCanvasRect.rect;
+        if (IsLiveWave && canvas.width > canvas.height)
+        {
+            float fitHeight = (canvas.height - 230f) / workerPanelRect.rect.height;
+            float fitWidth = (canvas.width * 0.48f - 24f) / workerPanelRect.rect.width;
+            workerPanelRect.localScale = workerPanelScale * Mathf.Clamp(Mathf.Min(fitHeight, fitWidth), 0.25f, 1f);
+            workerPanelRect.anchoredPosition = new Vector2(
+                canvas.width * 0.5f - workerPanelRect.rect.width * workerPanelRect.localScale.x * 0.5f - 24f, 0f);
+            return;
+        }
+        workerPanelRect.localScale = workerPanelScale;
+        workerPanelRect.anchoredPosition = workerPanelPosition;
     }
 
     private void OnDestroy()
@@ -108,6 +156,8 @@ public class UIManager : MonoBehaviour
             waveController.OnWaveStateChanged -= HandleWaveStateChanged;
             waveController.OnWaveStarted -= ClearBottleneckNotices;
             waveController.OnNeedStatusChanged -= HandleNeedStatusChanged;
+            waveController.OnSuddenRush -= rushNotice.Show;
+            waveController.OnServicePerformanceChanged -= rushNotice.HandlePerformanceChanged;
         }
     }
 
@@ -218,7 +268,6 @@ public class UIManager : MonoBehaviour
             if (!activeBottlenecks.Contains(need)) continue;
             shownBottleneck = need;
             bottleneckNoticeText.text = WaveNeedPresentation.BuildingNameFor(need) + "  •  BOTTLENECK";
-            bottleneckNotice.gameObject.SetActive(true);
             noticeExpiresAt = Time.unscaledTime + 3.5f;
             return;
         }
@@ -239,6 +288,13 @@ public class UIManager : MonoBehaviour
 
     public void CloseAllMenus()
     {
+        HideMenus();
+        if (IsLiveWave && (resultsPanel == null || !resultsPanel.IsShowing) && waveNeeds != null)
+            guestsMenuPanel.SetActive(true);
+    }
+
+    private void HideMenus()
+    {
         buildMenuPanel.SetActive(false);
         workersMenuPanel.SetActive(false);
         guestsMenuPanel.SetActive(false);
@@ -249,7 +305,7 @@ public class UIManager : MonoBehaviour
     private void OpenMenu(GameObject panel)
     {
         ShowAreaHint(null);
-        CloseAllMenus();
+        HideMenus();
         panel.SetActive(true);
     }
 
@@ -338,8 +394,8 @@ public class UIManager : MonoBehaviour
     {
         GameObject destination = workersReturnPanel;
         workersReturnPanel = null;
-        CloseAllMenus();
-        if (destination != null) destination.SetActive(true);
+        if (destination != null) OpenMenu(destination);
+        else CloseAllMenus();
     }
 
     private GameObject CurrentPanel()
@@ -366,7 +422,12 @@ public class UIManager : MonoBehaviour
     private void HandleWaveStateChanged(GuestWaveState state)
     {
         if (state == GuestWaveState.Ready || state == GuestWaveState.Completed)
+        {
             ClearBottleneckNotices(0);
+            rushNotice?.Clear();
+        }
+        if (state == GuestWaveState.Active && !IsAnyMenuOpen && waveNeeds != null)
+            guestsMenuPanel.SetActive(true);
         if (state == GuestWaveState.Ready) OpenUpcomingWave();
     }
 
@@ -382,6 +443,7 @@ public class UIManager : MonoBehaviour
         SavedWaveResult saved = null;
         try { saved = waveController.GetSavedWaveResult(result.CompletionToken); }
         catch (System.Exception error) { Debug.LogWarning("Saved wave result could not be read: " + error, this); }
+        HideMenus();
         resultsPanel.Show(result, saved);
         shownCompletionToken = result.CompletionToken;
     }
