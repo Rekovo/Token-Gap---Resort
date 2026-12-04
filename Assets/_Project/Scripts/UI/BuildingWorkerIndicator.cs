@@ -29,8 +29,23 @@ public class BuildingWorkerIndicator : MonoBehaviour
     private GameObject trendBadge;
     private QueueDirectionGraphic trendArrow;
     private GameObject boostBadge;
+    private GameObject areaStateBadge;
+    private Image areaStateBackground;
+    private TMP_Text areaStateText;
+    private GameObject areaLockIcon;
+    private GameObject areaRequirementHint;
+    private TMP_Text areaRequirementText;
+    private Vector3 workerMarkerLocalPosition;
+    private bool siteMarkerPositioned;
+    private bool areaRequirementVisible;
     private bool boostActive;
     private Camera viewCamera;
+    private GameObject markerRoot;
+    private RectTransform markerCanvasRect;
+    private Renderer[] markerRenderers;
+    private RectTransform topHudRect;
+    private RectTransform bottomNavigationRect;
+    private readonly Vector3[] screenCheckCorners = new Vector3[4];
     private bool? lastUnlocked;
     private bool? lastStaffed;
     private ResortNeed need;
@@ -52,6 +67,8 @@ public class BuildingWorkerIndicator : MonoBehaviour
         CreateCapacityRings();
         CreateTrendBadge();
         CreateBoostBadge();
+        CreateAreaStateBadge();
+        ResolveHudSafeArea();
         if (controller != null)
         {
             controller.OnWaveStateChanged += HandleWaveStateChanged;
@@ -59,12 +76,14 @@ public class BuildingWorkerIndicator : MonoBehaviour
             controller.OnNeedStatusChanged += HandleNeedStatusChanged;
             controller.OnBuildingUpgraded += HandleBuildingUpgraded;
             controller.OnServicePerformanceChanged += HandlePerformanceChanged;
+            controller.OnBuildingPurchased += HandleAreaPurchased;
         }
         // All BuildingSlot.Start calls finish before the first delayed refresh.
         yield return null;
         RefreshFromSave();
         RefreshLiveSnapshot();
         RefreshBoostState();
+        RefreshAreaState();
     }
 
     private void OnDestroy()
@@ -75,6 +94,7 @@ public class BuildingWorkerIndicator : MonoBehaviour
         controller.OnNeedStatusChanged -= HandleNeedStatusChanged;
         controller.OnBuildingUpgraded -= HandleBuildingUpgraded;
         controller.OnServicePerformanceChanged -= HandlePerformanceChanged;
+        controller.OnBuildingPurchased -= HandleAreaPurchased;
     }
 
     private void LateUpdate()
@@ -94,6 +114,95 @@ public class BuildingWorkerIndicator : MonoBehaviour
         if (staffedRingRect != null) staffedRingRect.localScale = Vector3.one * scale;
         if (unstaffedRingRect != null) unstaffedRingRect.localScale = Vector3.one * scale;
         UpdateZoomVisibility();
+        UpdateHudVisibility();
+    }
+
+    private void ResolveHudSafeArea()
+    {
+        Transform markerParent = staffedMarker != null ? staffedMarker.transform.parent
+            : unstaffedMarker != null ? unstaffedMarker.transform.parent : null;
+        if (markerParent == null) return;
+        markerRoot = markerParent.gameObject;
+        workerMarkerLocalPosition = markerRoot.transform.localPosition;
+        Canvas markerCanvas = markerRoot.GetComponentInChildren<Canvas>(true);
+        markerCanvasRect = markerCanvas != null ? markerCanvas.GetComponent<RectTransform>() : null;
+        markerRenderers = markerRoot.GetComponentsInChildren<Renderer>(true);
+
+        TopBarDatabaseUI topBar = FindAnyObjectByType<TopBarDatabaseUI>();
+        if (topBar == null) return;
+        topHudRect = topBar.GetComponent<RectTransform>();
+        Transform bottomBar = topBar.transform.parent.Find("BottomBar");
+        bottomNavigationRect = bottomBar != null ? bottomBar.GetComponent<RectTransform>() : null;
+    }
+
+    private void UpdateHudVisibility()
+    {
+        if (markerRoot == null || markerCanvasRect == null
+            || topHudRect == null || bottomNavigationRect == null) return;
+        if (viewCamera == null) viewCamera = Camera.main;
+        if (viewCamera == null) return;
+
+        float minY = float.PositiveInfinity;
+        float maxY = float.NegativeInfinity;
+        bool inFront = (siteMarkerPositioned || IncludeRect(markerCanvasRect, ref minY, ref maxY))
+            && IncludeRect(staffedRingRect, ref minY, ref maxY)
+            && IncludeRect(unstaffedRingRect, ref minY, ref maxY)
+            && IncludeRect(trendBadge != null ? trendBadge.transform as RectTransform : null, ref minY, ref maxY)
+            && IncludeRect(boostBadge != null ? boostBadge.transform as RectTransform : null, ref minY, ref maxY);
+        if (inFront) inFront = IncludeRect(areaStateBadge != null
+            ? areaStateBadge.transform as RectTransform : null, ref minY, ref maxY);
+        if (inFront) inFront = IncludeRect(areaRequirementHint != null
+            ? areaRequirementHint.transform as RectTransform : null, ref minY, ref maxY);
+        if (inFront && markerRenderers != null)
+            foreach (Renderer markerRenderer in markerRenderers)
+            {
+                if (!markerRenderer.enabled || !markerRenderer.gameObject.activeSelf) continue;
+                if (!IncludeBounds(markerRenderer.bounds, ref minY, ref maxY))
+                {
+                    inFront = false;
+                    break;
+                }
+            }
+
+        topHudRect.GetWorldCorners(screenCheckCorners);
+        float topHudBottom = Mathf.Min(screenCheckCorners[0].y, screenCheckCorners[3].y);
+        bottomNavigationRect.GetWorldCorners(screenCheckCorners);
+        float bottomNavigationTop = Mathf.Max(screenCheckCorners[1].y, screenCheckCorners[2].y);
+        const float gapPixels = 6f;
+        bool clearOfHud = inFront && minY > bottomNavigationTop + gapPixels
+            && maxY < topHudBottom - gapPixels;
+        if (markerRoot.activeSelf != clearOfHud) markerRoot.SetActive(clearOfHud);
+    }
+
+    private bool IncludeRect(RectTransform rect, ref float minY, ref float maxY)
+    {
+        if (rect == null || !rect.gameObject.activeSelf) return true;
+        rect.GetWorldCorners(screenCheckCorners);
+        foreach (Vector3 corner in screenCheckCorners)
+            if (!IncludePoint(corner, ref minY, ref maxY)) return false;
+        return true;
+    }
+
+    private bool IncludeBounds(Bounds bounds, ref float minY, ref float maxY)
+    {
+        Vector3 min = bounds.min;
+        Vector3 max = bounds.max;
+        for (int x = 0; x < 2; x++)
+            for (int y = 0; y < 2; y++)
+                for (int z = 0; z < 2; z++)
+                    if (!IncludePoint(new Vector3(x == 0 ? min.x : max.x,
+                        y == 0 ? min.y : max.y, z == 0 ? min.z : max.z), ref minY, ref maxY))
+                        return false;
+        return true;
+    }
+
+    private bool IncludePoint(Vector3 worldPoint, ref float minY, ref float maxY)
+    {
+        Vector3 screenPoint = viewCamera.WorldToScreenPoint(worldPoint);
+        if (screenPoint.z <= 0f) return false;
+        minY = Mathf.Min(minY, screenPoint.y);
+        maxY = Mathf.Max(maxY, screenPoint.y);
+        return true;
     }
 
     /// <summary>Can be called after loading or changing saved assignments.</summary>
@@ -104,6 +213,154 @@ public class BuildingWorkerIndicator : MonoBehaviour
         lastUnlocked = null;
         lastStaffed = null;
         RefreshCapacityFromSave();
+        RefreshAreaState();
+    }
+
+    private void CreateAreaStateBadge()
+    {
+        if (building == null || (building.BuildingKey != "POOL" && building.BuildingKey != "BUNGALOWS"))
+            return;
+        Transform parent = staffedMarker != null ? staffedMarker.transform.parent
+            : unstaffedMarker != null ? unstaffedMarker.transform.parent : null;
+        if (parent == null) return;
+        areaStateBadge = new GameObject("ConstructionSiteState", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        RectTransform rect = (RectTransform)areaStateBadge.transform;
+        rect.SetParent(parent, false);
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = Vector2.zero;
+        rect.sizeDelta = new Vector2(38f, 40f);
+        areaStateBackground = areaStateBadge.GetComponent<Image>();
+        areaStateBackground.raycastTarget = false;
+        areaStateText = WaveNeedRowUI.CreateText("ConstructionSiteStateText", rect,
+            Vector2.zero, new Vector2(120f, 32f), 18f, TextAlignmentOptions.Center);
+        areaStateText.enableAutoSizing = true;
+        areaStateText.fontSizeMin = 16f;
+        areaStateText.fontSizeMax = 18f;
+        areaStateText.raycastTarget = false;
+
+        areaLockIcon = new GameObject("MutedPadlock", typeof(RectTransform));
+        RectTransform lockRect = (RectTransform)areaLockIcon.transform;
+        lockRect.SetParent(rect, false);
+        lockRect.anchorMin = lockRect.anchorMax = new Vector2(0.5f, 0.5f);
+        lockRect.pivot = new Vector2(0.5f, 0.5f);
+        lockRect.anchoredPosition = Vector2.zero;
+        lockRect.sizeDelta = new Vector2(30f, 32f);
+        Color metal = new Color(0.66f, 0.71f, 0.72f, 0.98f);
+        AddPadlockPart("ShackleTop", lockRect, new Vector2(0f, 10f), new Vector2(17f, 4f), metal);
+        AddPadlockPart("ShackleLeft", lockRect, new Vector2(-7f, 5f), new Vector2(4f, 11f), metal);
+        AddPadlockPart("ShackleRight", lockRect, new Vector2(7f, 5f), new Vector2(4f, 11f), metal);
+        AddPadlockPart("LockBody", lockRect, new Vector2(0f, -7f), new Vector2(25f, 18f), metal);
+        AddPadlockPart("Keyhole", lockRect, new Vector2(0f, -7f), new Vector2(3f, 6f),
+            new Color(0.25f, 0.30f, 0.31f));
+
+        areaRequirementHint = new GameObject("ConstructionSiteRequirement", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        RectTransform hintRect = (RectTransform)areaRequirementHint.transform;
+        hintRect.SetParent(parent, false);
+        hintRect.anchorMin = hintRect.anchorMax = new Vector2(0.5f, 0.5f);
+        hintRect.pivot = new Vector2(0.5f, 0.5f);
+        hintRect.anchoredPosition = new Vector2(0f, 53f);
+        hintRect.sizeDelta = new Vector2(224f, 55f);
+        Image hintBackground = areaRequirementHint.GetComponent<Image>();
+        hintBackground.color = new Color(0.16f, 0.23f, 0.23f, 0.97f);
+        hintBackground.raycastTarget = false;
+        areaRequirementText = WaveNeedRowUI.CreateText("RequirementText", hintRect,
+            Vector2.zero, new Vector2(216f, 51f), 18f, TextAlignmentOptions.Center);
+        areaRequirementText.enableAutoSizing = true;
+        areaRequirementText.fontSizeMin = 16f;
+        areaRequirementText.fontSizeMax = 18f;
+        areaRequirementText.raycastTarget = false;
+        areaRequirementHint.SetActive(false);
+    }
+
+    private static void AddPadlockPart(string name, RectTransform parent, Vector2 position,
+        Vector2 size, Color tint)
+    {
+        GameObject part = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+        RectTransform rect = (RectTransform)part.transform;
+        rect.SetParent(parent, false);
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+        Image image = part.GetComponent<Image>();
+        image.color = tint;
+        image.raycastTarget = false;
+    }
+
+    public void ShowAreaRequirement(bool visible)
+    {
+        areaRequirementVisible = visible;
+        if (areaRequirementHint == null || building == null || controller == null) return;
+        areaRequirementHint.SetActive(visible && !building.IsUnlocked
+            && !controller.IsAreaEligible(building.BuildingKey));
+    }
+
+    private void PositionSiteMarker(bool unpurchased)
+    {
+        if (markerRoot == null || markerCanvasRect == null || siteMarkerPositioned == unpurchased) return;
+        if (!unpurchased)
+        {
+            markerRoot.transform.localPosition = workerMarkerLocalPosition;
+            siteMarkerPositioned = false;
+            return;
+        }
+        Transform visual = building.transform.Find("Visual");
+        Renderer site = visual != null ? visual.GetComponentInChildren<Renderer>(true) : null;
+        Vector3 offset = building.BuildingKey == "POOL"
+            ? new Vector3(-0.10f, 0.25f, -0.10f)
+            : new Vector3(0.20f, 0.30f, 0.12f);
+        Vector3 anchor = site != null
+            ? new Vector3(site.bounds.center.x, site.bounds.max.y, site.bounds.center.z) + offset
+            : building.transform.position + offset;
+        // The canvas and marker have different local origins; place the icon itself at the site anchor.
+        anchor -= markerCanvasRect.position - markerRoot.transform.position;
+        Transform parent = markerRoot.transform.parent;
+        markerRoot.transform.localPosition = parent != null ? parent.InverseTransformPoint(anchor) : anchor;
+        siteMarkerPositioned = true;
+    }
+
+    private void RefreshAreaState()
+    {
+        if (areaStateBadge == null || controller == null || building == null) return;
+        if (building.IsUnlocked)
+        {
+            PositionSiteMarker(false);
+            areaStateBadge.SetActive(false);
+            areaRequirementHint.SetActive(false);
+            areaRequirementVisible = false;
+            return;
+        }
+        PositionSiteMarker(true);
+        areaStateBadge.SetActive(true);
+        bool eligible = controller.IsAreaEligible(building.BuildingKey);
+        areaLockIcon.SetActive(!eligible);
+        areaStateText.gameObject.SetActive(eligible);
+        if (eligible)
+        {
+            ((RectTransform)areaStateBadge.transform).sizeDelta = new Vector2(128f, 34f);
+            areaStateBackground.color = new Color(0.49f, 0.35f, 0.10f, 0.97f);
+            areaStateText.text = "AVAILABLE";
+            areaStateText.color = new Color(1f, 0.89f, 0.50f);
+            areaRequirementHint.SetActive(false);
+        }
+        else
+        {
+            ((RectTransform)areaStateBadge.transform).sizeDelta = new Vector2(38f, 40f);
+            areaStateBackground.color = new Color(0.25f, 0.29f, 0.30f, 0.91f);
+            string title = building.BuildingKey == "POOL" ? "Pool" : "Bungalows";
+            areaRequirementText.text = title + "\nUnlocks after Wave "
+                + controller.GetAreaUnlockWave(building.BuildingKey);
+            areaRequirementText.color = new Color(0.89f, 0.93f, 0.90f);
+            areaRequirementHint.SetActive(areaRequirementVisible);
+        }
+    }
+
+    private void HandleAreaPurchased(string key)
+    {
+        if (building != null && building.BuildingKey == key) RefreshAreaState();
     }
 
     private void CreateCapacityRings()
@@ -323,6 +580,7 @@ public class BuildingWorkerIndicator : MonoBehaviour
 
     private void HandleWaveStateChanged(GuestWaveState state)
     {
+        RefreshAreaState();
         if (state == GuestWaveState.Active || state == GuestWaveState.Ready
             || state == GuestWaveState.Completed)
             queueTrend.Reset();

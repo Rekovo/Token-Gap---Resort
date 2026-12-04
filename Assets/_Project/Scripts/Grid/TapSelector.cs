@@ -21,6 +21,8 @@ public class TapSelector : MonoBehaviour
     [SerializeField] float maxDuration = 0.35f;
 
     public event Action<BuildingSlot> BuildingTapped;
+    public event Action<BuildingSlot> HoveredBuildingChanged;
+    public event Action<BuildingSlot> IslandTapped;
 
     private Vector2 downPos;
     private float downTime;
@@ -41,8 +43,7 @@ public class TapSelector : MonoBehaviour
         if (uiManager != null && uiManager.IsAnyMenuOpen)
         {
             tracking = false;
-            if (hoveredBuilding != null) hoveredBuilding.SetHighlight(false);
-            hoveredBuilding = null;
+            SetHoveredBuilding(null);
             return;
         }
         HandleHover();
@@ -72,11 +73,16 @@ public class TapSelector : MonoBehaviour
 
     void HandleHover()
     {
+        // A touch position is not a hover position after the finger is lifted.
+        if (pointerPosition.action.activeControl?.device is not Mouse)
+        {
+            SetHoveredBuilding(null);
+            return;
+        }
         Vector2 screenPos = pointerPosition.action.ReadValue<Vector2>();
         if (PointerIsOverControl(screenPos))
         {
-            if (hoveredBuilding != null) hoveredBuilding.SetHighlight(false);
-            hoveredBuilding = null;
+            SetHoveredBuilding(null);
             return;
         }
         Ray ray = mainCamera.ScreenPointToRay(screenPos);
@@ -84,18 +90,18 @@ public class TapSelector : MonoBehaviour
         if (Physics.Raycast(ray, out RaycastHit hit, 1000f, selectableLayer))
         {
             BuildingSlot building = hit.collider.GetComponentInParent<BuildingSlot>();
-            if (building != hoveredBuilding)
-            {
-                if (hoveredBuilding != null) hoveredBuilding.SetHighlight(false);
-                hoveredBuilding = building;
-                if (hoveredBuilding != null) hoveredBuilding.SetHighlight(true);
-            }
+            SetHoveredBuilding(building);
         }
-        else if (hoveredBuilding != null)
-        {
-            hoveredBuilding.SetHighlight(false);
-            hoveredBuilding = null;
-        }
+        else SetHoveredBuilding(null);
+    }
+
+    private void SetHoveredBuilding(BuildingSlot building)
+    {
+        if (building == hoveredBuilding) return;
+        if (hoveredBuilding != null) hoveredBuilding.SetHighlight(false);
+        hoveredBuilding = building;
+        if (hoveredBuilding != null) hoveredBuilding.SetHighlight(true);
+        HoveredBuildingChanged?.Invoke(hoveredBuilding);
     }
 
     bool MovedTooFar(Vector2 pos)
@@ -107,16 +113,17 @@ public class TapSelector : MonoBehaviour
 
     void HandleTap(Vector2 screenPos)
     {
-        if (PointerIsOverControl(screenPos)) return;
-        Ray ray = mainCamera.ScreenPointToRay(screenPos);
-        if (Physics.Raycast(ray, out RaycastHit hit, 1000f, selectableLayer))
+        if (PointerIsOverControl(screenPos))
         {
-            BuildingSlot building = hit.collider.GetComponentInParent<BuildingSlot>();
-            if (building != null)
-            {
-                BuildingTapped?.Invoke(building);
-            }
+            IslandTapped?.Invoke(null);
+            return;
         }
+        Ray ray = mainCamera.ScreenPointToRay(screenPos);
+        BuildingSlot building = null;
+        if (Physics.Raycast(ray, out RaycastHit hit, 1000f, selectableLayer))
+            building = hit.collider.GetComponentInParent<BuildingSlot>();
+        IslandTapped?.Invoke(building);
+        if (building != null) BuildingTapped?.Invoke(building);
     }
 
     private bool PointerIsOverControl(Vector2 screenPos)

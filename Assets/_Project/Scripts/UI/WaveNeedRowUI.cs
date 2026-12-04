@@ -8,8 +8,9 @@ public sealed class WaveNeedRowUI : MonoBehaviour
 {
     private ResortNeed need;
     private TMP_Text countText;
-    private TMP_Text bottleneckText;
+    private TMP_Text statusText;
     private TMP_Text queueDetailText;
+    private TMP_Text serviceDetailText;
     private Image progressFill;
     private Image background;
     private Button button;
@@ -47,24 +48,28 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         iconImage.color = accent;
         iconImage.raycastTarget = false;
 
-        TMP_Text nameText = CreateText("NeedName", transform, new Vector2(-249f, 8f),
+        TMP_Text nameText = CreateText("NeedName", transform, new Vector2(-249f, 16f),
             new Vector2(204f, 34f), premium ? 25f : 24f, TextAlignmentOptions.MidlineLeft);
         nameText.text = WaveNeedPresentation.NameFor(need);
         nameText.color = premium ? accent : Color.white;
 
-        countText = CreateText("Completion", transform, new Vector2(211f, 8f),
+        countText = CreateText("Completion", transform, new Vector2(211f, 16f),
             new Vector2(100f, 34f), 24f, TextAlignmentOptions.MidlineRight);
         countText.color = Color.white;
 
-        bottleneckText = CreateText("Bottleneck", transform, new Vector2(332f, 8f),
-            new Vector2(125f, 32f), 17f, TextAlignmentOptions.Center);
-        bottleneckText.color = new Color(1f, 0.58f, 0.43f);
+        statusText = CreateText("ServiceStatus", transform, new Vector2(332f, 16f),
+            new Vector2(125f, 32f), 19f, TextAlignmentOptions.Center);
+        statusText.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Ok);
 
-        queueDetailText = CreateText("QueueAndProcessing", transform, new Vector2(0f, 8f),
+        queueDetailText = CreateText("QueueAndProcessing", transform, new Vector2(0f, 16f),
             new Vector2(240f, 27f), 17f, TextAlignmentOptions.Center);
         queueDetailText.color = new Color(0.82f, 0.91f, 0.87f);
 
-        Image track = CreateImage("ProgressTrack", transform, new Vector2(-45f, -19f),
+        serviceDetailText = CreateText("StaffingAndCapacity", transform, new Vector2(0f, -9f),
+            new Vector2(650f, 20f), 18f, TextAlignmentOptions.Center);
+        serviceDetailText.color = new Color(0.82f, 0.91f, 0.87f);
+
+        Image track = CreateImage("ProgressTrack", transform, new Vector2(-45f, -30f),
             new Vector2(500f, 9f), new Color(0.04f, 0.13f, 0.13f, 0.95f));
         track.raycastTarget = false;
         GameObject fillObject = new GameObject("ProgressFill", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
@@ -116,6 +121,18 @@ public sealed class WaveNeedRowUI : MonoBehaviour
             : WaveNeedPresentation.QueueTrendColor(trendDirection);
     }
 
+    public void SetServiceInfo(bool staffed, int places, bool boosted, WaveNeedSnapshot snapshot)
+    {
+        string diagnosis = WaveNeedPresentation.CapacityDiagnosis(staffed, places, snapshot);
+        serviceDetailText.text = (staffed ? "STAFFED" : "NO WORKER HERE")
+            + "  •  " + Mathf.Max(0, places) + " SEATS"
+            + (staffed && diagnosis.Length > 0 ? "  •  " + diagnosis : string.Empty)
+            + (boosted ? "  •  BOOSTED" : string.Empty);
+        serviceDetailText.color = diagnosis.Length > 0
+            ? WaveNeedPresentation.StatusColor(WaveNeedStatus.Bottleneck)
+            : new Color(0.82f, 0.91f, 0.87f);
+    }
+
     private void Render()
     {
         int shownTotal = Mathf.Max(0, total);
@@ -123,13 +140,11 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         countText.text = $"{shownCompleted}/{shownTotal}";
         RectTransform fillRect = (RectTransform)progressFill.transform;
         fillRect.anchorMax = new Vector2(shownTotal > 0 ? (float)shownCompleted / shownTotal : 0f, 1f);
-        bool bottleneck = status == WaveNeedStatus.Bottleneck;
-        bottleneckText.text = bottleneck ? "BOTTLENECK" : string.Empty;
-        background.color = bottleneck
-            ? new Color(0.33f, 0.20f, 0.19f, 0.96f)
-            : need == ResortNeed.OceanView
-                ? new Color(0.26f, 0.22f, 0.30f, 0.94f)
-                : new Color(0.10f, 0.25f, 0.23f, 0.92f);
+        statusText.text = WaveNeedPresentation.StatusLabel(status);
+        statusText.color = WaveNeedPresentation.StatusColor(status);
+        background.color = status == WaveNeedStatus.Ok && need == ResortNeed.OceanView
+            ? new Color(0.26f, 0.22f, 0.30f, 0.94f)
+            : WaveNeedPresentation.StatusBackground(status);
     }
 
     public static TMP_Text CreateText(string objectName, Transform parent, Vector2 position,
