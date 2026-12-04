@@ -311,6 +311,13 @@ public sealed class WaveSimulation
         return true;
     }
 
+    public bool IsRushQueueActive(ResortNeed need)
+    {
+        NeedState state = FindNeed(need);
+        return state != null && state.RushTotal > 0
+            && (state.RushArrived < state.RushTotal || state.Waiting > 0 || state.InService > 0);
+    }
+
     public bool SetBuilding(ResortNeed need, int level, bool staffed)
     {
         NeedState state = FindNeed(need);

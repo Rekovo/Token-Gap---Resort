@@ -43,6 +43,7 @@ public class GuestWaveController : MonoBehaviour
     public event Action<ResortNeed, int> OnNeedArrived;
     public event Action<ResortNeed, WaveNeedStatus, int> OnNeedStatusChanged;
     public event Action<ServicePerformance> OnServicePerformanceChanged;
+    public event Action<ResortNeed> OnSuddenRush;
     public event Action<BuildingUpgradeInfo> OnBuildingUpgraded;
     public event Action<string> OnBuildingPurchased;
     public string PlayerId => playerId;
@@ -290,6 +291,8 @@ public class GuestWaveController : MonoBehaviour
         return simulation.CanBoost(need, database.GetCurrencyAmount(playerId, "ENERGY"));
     }
 
+    public bool IsRushQueueActive(ResortNeed need) => simulation?.IsRushQueueActive(need) ?? false;
+
     public bool TryBoost(ResortNeed need)
     {
         if ((CurrentState != GuestWaveState.Active && CurrentState != GuestWaveState.Resolving)
@@ -519,7 +522,8 @@ public class GuestWaveController : MonoBehaviour
 
     private void ScheduleSuddenRushIfDue(float deltaTime)
     {
-        if (suddenRushScheduled || activeWaveDefinition == null || activeWaveDefinition.SuddenRushUnits <= 0
+        if (suddenRushScheduled || activeWaveDefinition == null || activeWaveDefinition.WaveNumber != 2
+            || activeWaveDefinition.SuddenRushUnits <= 0
             || simulation == null || simulation.Elapsed + deltaTime < activeWaveDefinition.SuddenRushStartSeconds)
             return;
 
@@ -532,6 +536,7 @@ public class GuestWaveController : MonoBehaviour
 
         suddenRushScheduled = simulation.AddSuddenRush(rushNeed, activeWaveDefinition.SuddenRushUnits,
             activeWaveDefinition.SuddenRushStartSeconds, activeWaveDefinition.SuddenRushDurationSeconds);
+        if (suddenRushScheduled) OnSuddenRush?.Invoke(rushNeed);
     }
 
     private bool TryFindUnstaffedNeed(out ResortNeed need)

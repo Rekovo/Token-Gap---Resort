@@ -230,7 +230,6 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
             RectTransform parent = panel.parent as RectTransform;
             float width = parent != null ? Mathf.Min(920f, parent.rect.width - 32f) : 880f;
             float height = expanded ? 650f : 138f;
-            if (parent != null && expanded) height = Mathf.Min(height, parent.rect.height - 180f);
             panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0f);
             panel.pivot = new Vector2(0.5f, 0f);
             panel.anchoredPosition = new Vector2(0f, 130f);
@@ -251,6 +250,17 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         compactContent.gameObject.SetActive(waveOverlayMode && !expanded);
         if (toggleText != null) toggleText.text = "GUEST NEEDS  •  TAP TO EXPAND";
         LayoutMiniRows();
+    }
+
+    private void LateUpdate()
+    {
+        RectTransform panel = (RectTransform)transform;
+        if (panel.parent is not RectTransform parent) return;
+        // Scale the expanded layout as a unit so the close button and last row
+        // stay within the space between the top HUD and the bottom navigation.
+        float scale = waveOverlayMode && expanded
+            ? Mathf.Clamp((parent.rect.height - 254f) / panel.rect.height, 0.25f, 1f) : 1f;
+        panel.localScale = Vector3.one * scale;
     }
 
     private void LayoutMiniRows()

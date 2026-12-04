@@ -31,6 +31,8 @@ public class TapSelector : MonoBehaviour
     private BuildingSlot hoveredBuilding;
     private UIManager uiManager;
     private readonly List<RaycastResult> uiHits = new List<RaycastResult>();
+    private EventSystem raycastSystem;
+    private PointerEventData pointerEvent;
 
     void Awake()
     {
@@ -52,8 +54,8 @@ public class TapSelector : MonoBehaviour
 
         if (pointerPress.action.WasPressedThisFrame())
         {
-            tracking = true;
             downPos = pointerPosition.action.ReadValue<Vector2>();
+            tracking = !PointerIsOverControl(downPos);
             downTime = Time.unscaledTime;
         }
 
@@ -126,15 +128,24 @@ public class TapSelector : MonoBehaviour
         if (building != null) BuildingTapped?.Invoke(building);
     }
 
+    public bool BlocksWorldInputAt(Vector2 screenPos) =>
+        (uiManager != null && uiManager.IsAnyMenuOpen) || PointerIsOverControl(screenPos);
+
     private bool PointerIsOverControl(Vector2 screenPos)
     {
         if (EventSystem.current == null) return false;
+        if (raycastSystem != EventSystem.current)
+        {
+            raycastSystem = EventSystem.current;
+            pointerEvent = new PointerEventData(raycastSystem);
+        }
         uiHits.Clear();
-        EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = screenPos }, uiHits);
+        pointerEvent.position = screenPos;
+        raycastSystem.RaycastAll(pointerEvent, uiHits);
         foreach (RaycastResult hit in uiHits)
-            if (hit.gameObject.GetComponentInParent<Selectable>() != null
-                || hit.gameObject.GetComponentInParent<WaveNeedsPanelUI>() != null
-                || hit.gameObject.GetComponentInParent<UpcomingWavePanelUI>() != null) return true;
+            if (hit.module is GraphicRaycaster raycaster
+                && raycaster.GetComponent<Canvas>().rootCanvas.renderMode != RenderMode.WorldSpace)
+                return true;
         return false;
     }
 }
