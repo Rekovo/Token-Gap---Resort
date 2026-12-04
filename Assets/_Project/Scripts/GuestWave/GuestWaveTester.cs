@@ -13,7 +13,7 @@ public class GuestWaveTester : MonoBehaviour
     private int testWave = 4;
     private bool testActionPending;
     private ResortDatabase debugDatabase;
-    private bool showDebugOverlay = true;
+    private bool showDebugOverlay = false;
     private string lastDebugAction = "Ready. Start a wave with 1.";
     private string staffingReadout = "Staffing data loading...";
     private float nextStaffingReadoutTime;

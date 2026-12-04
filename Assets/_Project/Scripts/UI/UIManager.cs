@@ -1,5 +1,8 @@
 
+using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 public class UIManager : MonoBehaviour
 {
@@ -12,11 +15,22 @@ public class UIManager : MonoBehaviour
     private WorkerManagementPanelUI workerManagement;
     private WaveNeedsPanelUI waveNeeds;
     private TapSelector tapSelector;
+    private BuildingWorkerIndicator shownAreaHint;
     private GameObject workersReturnPanel;
+    private GameObject buildReturnPanel;
     private GuestWaveController waveController;
     private WaveResultsPanelUI resultsPanel;
     private UpcomingWavePanelUI upcomingWave;
     private string shownCompletionToken;
+    private readonly HashSet<ResortNeed> activeBottlenecks = new HashSet<ResortNeed>();
+    private readonly Queue<ResortNeed> pendingBottleneckNotices = new Queue<ResortNeed>();
+    private Image bottleneckNotice;
+    private TMP_Text bottleneckNoticeText;
+    private ResortNeed? shownBottleneck;
+    private float noticeExpiresAt;
+    private Image unlockNotice;
+    private TMP_Text unlockNoticeText;
+    private float unlockNoticeExpiresAt;
 
     public bool IsAnyMenuOpen => buildMenuPanel.activeSelf || workersMenuPanel.activeSelf
         || (guestsMenuPanel.activeSelf && (waveNeeds == null || waveNeeds.BlocksIslandInput))
@@ -47,29 +61,180 @@ public class UIManager : MonoBehaviour
         overlay.transform.SetParent(workersMenuPanel.transform.parent, false);
         resultsPanel = overlay.AddComponent<WaveResultsPanelUI>();
         resultsPanel.Initialize(waveController, ContinueAfterResults);
+        CreateBottleneckNotice();
+        CreateUnlockNotice();
     }
 
     private void Start()
     {
         CloseAllMenus();
-        if (tapSelector != null) tapSelector.BuildingTapped += OpenWorkersForBuilding;
+        if (tapSelector != null)
+        {
+            tapSelector.BuildingTapped += OpenWorkersForBuilding;
+            tapSelector.HoveredBuildingChanged += HandleAreaHover;
+            tapSelector.IslandTapped += HandleIslandTap;
+        }
         if (waveController != null)
         {
             waveController.OnDetailedWaveResult += ShowWaveResults;
             waveController.OnWaveStateChanged += HandleWaveStateChanged;
-            if (waveController.CurrentState == GuestWaveState.Ready) OpenUpcomingWave();
+            waveController.OnWaveStarted += ClearBottleneckNotices;
+            waveController.OnNeedStatusChanged += HandleNeedStatusChanged;
         }
+    }
+
+    private void Update()
+    {
+        if (shownBottleneck.HasValue && Time.unscaledTime >= noticeExpiresAt)
+        {
+            HideBottleneckNotice();
+            ShowNextBottleneckNotice();
+        }
+        UpdateUnlockNotice();
     }
 
     private void OnDestroy()
     {
-        if (tapSelector != null) tapSelector.BuildingTapped -= OpenWorkersForBuilding;
+        if (tapSelector != null)
+        {
+            tapSelector.BuildingTapped -= OpenWorkersForBuilding;
+            tapSelector.HoveredBuildingChanged -= HandleAreaHover;
+            tapSelector.IslandTapped -= HandleIslandTap;
+        }
         if (waveNeeds != null) waveNeeds.SetManagementOpener(null);
         if (waveController != null)
         {
             waveController.OnDetailedWaveResult -= ShowWaveResults;
             waveController.OnWaveStateChanged -= HandleWaveStateChanged;
+            waveController.OnWaveStarted -= ClearBottleneckNotices;
+            waveController.OnNeedStatusChanged -= HandleNeedStatusChanged;
         }
+    }
+
+    private void CreateBottleneckNotice()
+    {
+        GameObject noticeObject = new GameObject("BottleneckNotice", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        noticeObject.transform.SetParent(workersMenuPanel.transform.parent, false);
+        RectTransform rect = (RectTransform)noticeObject.transform;
+        rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(1f, 1f);
+        rect.anchoredPosition = new Vector2(-24f, -116f);
+        rect.sizeDelta = new Vector2(390f, 54f);
+        bottleneckNotice = noticeObject.GetComponent<Image>();
+        bottleneckNotice.color = WaveNeedPresentation.StatusBackground(WaveNeedStatus.Bottleneck);
+        bottleneckNotice.raycastTarget = false;
+        bottleneckNoticeText = WaveNeedRowUI.CreateText("BottleneckNoticeText", rect,
+            Vector2.zero, new Vector2(366f, 46f), 20f, TextAlignmentOptions.Center);
+        bottleneckNoticeText.enableAutoSizing = true;
+        bottleneckNoticeText.fontSizeMin = 17f;
+        bottleneckNoticeText.fontSizeMax = 20f;
+        bottleneckNoticeText.textWrappingMode = TextWrappingModes.NoWrap;
+        bottleneckNoticeText.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Bottleneck);
+        noticeObject.SetActive(false);
+    }
+
+    private void CreateUnlockNotice()
+    {
+        GameObject noticeObject = new GameObject("AreaAvailableNotice", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        noticeObject.transform.SetParent(workersMenuPanel.transform.parent, false);
+        RectTransform rect = (RectTransform)noticeObject.transform;
+        rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(1f, 1f);
+        rect.anchoredPosition = new Vector2(-24f, -182f);
+        rect.sizeDelta = new Vector2(398f, 76f);
+        unlockNotice = noticeObject.GetComponent<Image>();
+        unlockNotice.color = new Color(0.17f, 0.39f, 0.33f, 0.98f);
+        unlockNotice.raycastTarget = false;
+        unlockNoticeText = WaveNeedRowUI.CreateText("AreaAvailableText", rect,
+            Vector2.zero, new Vector2(374f, 68f), 20f, TextAlignmentOptions.Center);
+        unlockNoticeText.enableAutoSizing = true;
+        unlockNoticeText.fontSizeMin = 17f;
+        unlockNoticeText.fontSizeMax = 20f;
+        unlockNoticeText.color = new Color(0.98f, 0.87f, 0.57f);
+        unlockNoticeText.raycastTarget = false;
+        noticeObject.SetActive(false);
+    }
+
+    private void UpdateUnlockNotice()
+    {
+        if (unlockNotice == null || waveController == null) return;
+        if (unlockNotice.gameObject.activeSelf)
+        {
+            if (Time.unscaledTime >= unlockNoticeExpiresAt || IsAnyMenuOpen)
+                unlockNotice.gameObject.SetActive(false);
+            return;
+        }
+        if (IsAnyMenuOpen || waveController.CurrentState != GuestWaveState.Ready) return;
+        if (ShowAreaNotice("POOL", ResortNeed.Relax, "Pool")) return;
+        ShowAreaNotice("BUNGALOWS", ResortNeed.OceanView, "Bungalows");
+    }
+
+    private bool ShowAreaNotice(string key, ResortNeed need, string name)
+    {
+        if (!waveController.IsAreaEligible(key) || waveController.IsNeedUnlocked(need)) return false;
+        string preference = "AreaNoticeShown." + waveController.PlayerId + "." + key;
+        if (PlayerPrefs.GetInt(preference, 0) != 0) return false;
+        unlockNoticeText.text = name + " is AVAILABLE!\nTap its site or open Build.";
+        unlockNotice.color = key == "BUNGALOWS" ? new Color(0.42f, 0.30f, 0.26f, 0.98f)
+            : new Color(0.17f, 0.39f, 0.33f, 0.98f);
+        unlockNotice.gameObject.SetActive(true);
+        unlockNoticeExpiresAt = Time.unscaledTime + 5f;
+        PlayerPrefs.SetInt(preference, 1);
+        PlayerPrefs.Save();
+        return true;
+    }
+
+    private void HandleNeedStatusChanged(ResortNeed need, WaveNeedStatus status, int _)
+    {
+        if (status == WaveNeedStatus.Bottleneck)
+        {
+            if (!activeBottlenecks.Add(need)) return;
+            pendingBottleneckNotices.Enqueue(need);
+            ShowNextBottleneckNotice();
+            return;
+        }
+        if (!activeBottlenecks.Remove(need)) return;
+        int remaining = pendingBottleneckNotices.Count;
+        for (int i = 0; i < remaining; i++)
+        {
+            ResortNeed pending = pendingBottleneckNotices.Dequeue();
+            if (pending != need) pendingBottleneckNotices.Enqueue(pending);
+        }
+        if (shownBottleneck == need)
+        {
+            HideBottleneckNotice();
+            ShowNextBottleneckNotice();
+        }
+    }
+
+    private void ShowNextBottleneckNotice()
+    {
+        if (shownBottleneck.HasValue) return;
+        while (pendingBottleneckNotices.Count > 0)
+        {
+            ResortNeed need = pendingBottleneckNotices.Dequeue();
+            if (!activeBottlenecks.Contains(need)) continue;
+            shownBottleneck = need;
+            bottleneckNoticeText.text = WaveNeedPresentation.BuildingNameFor(need) + "  •  BOTTLENECK";
+            bottleneckNotice.gameObject.SetActive(true);
+            noticeExpiresAt = Time.unscaledTime + 3.5f;
+            return;
+        }
+    }
+
+    private void HideBottleneckNotice()
+    {
+        shownBottleneck = null;
+        if (bottleneckNotice != null) bottleneckNotice.gameObject.SetActive(false);
+    }
+
+    private void ClearBottleneckNotices(int _)
+    {
+        activeBottlenecks.Clear();
+        pendingBottleneckNotices.Clear();
+        HideBottleneckNotice();
     }
 
     public void CloseAllMenus()
@@ -83,15 +248,49 @@ public class UIManager : MonoBehaviour
 
     private void OpenMenu(GameObject panel)
     {
+        ShowAreaHint(null);
         CloseAllMenus();
         panel.SetActive(true);
     }
 
+    private void HandleAreaHover(BuildingSlot building) => ShowAreaHint(building);
+    private void HandleIslandTap(BuildingSlot building) => ShowAreaHint(building);
+
+    private void ShowAreaHint(BuildingSlot building)
+    {
+        BuildingWorkerIndicator next = null;
+        if (building != null && !building.IsUnlocked
+            && (building.BuildingKey == "POOL" || building.BuildingKey == "BUNGALOWS"))
+            next = building.GetComponent<BuildingWorkerIndicator>();
+        if (shownAreaHint == next) return;
+        if (shownAreaHint != null) shownAreaHint.ShowAreaRequirement(false);
+        shownAreaHint = next;
+        if (shownAreaHint != null) shownAreaHint.ShowAreaRequirement(true);
+    }
+
     public void OpenBuildMenu()
     {
-        if (!buildMenuPanel.TryGetComponent<AreaPurchasePanel>(out _))
-            buildMenuPanel.AddComponent<AreaPurchasePanel>().Initialize(waveController);
+        OpenBuildMenuForArea(null);
+    }
+
+    private void OpenBuildMenuForArea(string key)
+    {
+        if (!buildMenuPanel.TryGetComponent<AreaPurchasePanel>(out AreaPurchasePanel offers))
+        {
+            offers = buildMenuPanel.AddComponent<AreaPurchasePanel>();
+            offers.Initialize(waveController, CloseAreaOffer);
+        }
+        buildReturnPanel = CurrentPanel();
+        offers.Focus(key);
         OpenMenu(buildMenuPanel);
+    }
+
+    private void CloseAreaOffer()
+    {
+        GameObject destination = buildReturnPanel;
+        buildReturnPanel = null;
+        CloseAllMenus();
+        if (destination != null && destination != buildMenuPanel) destination.SetActive(true);
     }
 
     public void OpenWorkersMenu()
@@ -106,7 +305,15 @@ public class UIManager : MonoBehaviour
 
     private void OpenWorkersForBuilding(BuildingSlot building)
     {
-        if (building == null || !building.IsUnlocked || IsAnyMenuOpen) return;
+        if (building == null || IsAnyMenuOpen) return;
+        if (!building.IsUnlocked)
+        {
+            string key = building.BuildingKey;
+            if (waveController != null && waveController.CurrentState == GuestWaveState.Ready
+                && (key == "POOL" || key == "BUNGALOWS") && waveController.IsAreaEligible(key))
+                OpenBuildMenuForArea(key);
+            return;
+        }
         OpenWorkersFromView(null, building.BuildingKey);
     }
 
@@ -158,6 +365,8 @@ public class UIManager : MonoBehaviour
 
     private void HandleWaveStateChanged(GuestWaveState state)
     {
+        if (state == GuestWaveState.Ready || state == GuestWaveState.Completed)
+            ClearBottleneckNotices(0);
         if (state == GuestWaveState.Ready) OpenUpcomingWave();
     }
 

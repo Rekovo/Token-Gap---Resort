@@ -26,6 +26,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private TMP_Text workforceTotal;
     private TMP_Text buildingDetails;
     private TMP_Text workerState;
+    private TMP_Text serviceCondition;
     private TMP_Text sectionTitle;
     private TMP_Text messageText;
     private Image upgradeBackground;
@@ -125,19 +126,22 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         Image panelBackground = GetComponent<Image>();
         if (panelBackground != null) panelBackground.color = new Color(0.10f, 0.23f, 0.20f, 0.985f);
 
-        buildingTitle = WaveNeedRowUI.CreateText("SelectedBuilding", panel, new Vector2(0f, 311f),
+        buildingTitle = WaveNeedRowUI.CreateText("SelectedBuilding", panel, new Vector2(0f, 329f),
             new Vector2(820f, 36f), 30f, TextAlignmentOptions.Center);
         FitSingleLine(buildingTitle, 26f);
-        workforceTotal = WaveNeedRowUI.CreateText("WorkforceTotal", panel, new Vector2(0f, 349f),
+        workforceTotal = WaveNeedRowUI.CreateText("WorkforceTotal", panel, new Vector2(0f, 369f),
             new Vector2(820f, 28f), 20f, TextAlignmentOptions.Center);
         FitSingleLine(workforceTotal, 18f);
-        buildingDetails = WaveNeedRowUI.CreateText("BuildingDetails", panel, new Vector2(0f, 275f),
+        buildingDetails = WaveNeedRowUI.CreateText("BuildingDetails", panel, new Vector2(0f, 294f),
             new Vector2(820f, 32f), 22f, TextAlignmentOptions.Center);
         FitSingleLine(buildingDetails, 19f);
-        workerState = WaveNeedRowUI.CreateText("CurrentWorkerState", panel, new Vector2(0f, 243f),
+        workerState = WaveNeedRowUI.CreateText("CurrentWorkerState", panel, new Vector2(0f, 264f),
             new Vector2(820f, 30f), 22f, TextAlignmentOptions.Center);
         FitSingleLine(workerState, 20f);
         workerState.color = new Color(1f, 0.79f, 0.48f);
+        serviceCondition = WaveNeedRowUI.CreateText("ServiceCondition", panel, new Vector2(0f, 238f),
+            new Vector2(820f, 20f), 21f, TextAlignmentOptions.Center);
+        FitSingleLine(serviceCondition, 18f);
 
         GameObject previewObject = new GameObject("UpgradePreview", typeof(RectTransform),
             typeof(CanvasRenderer), typeof(Image));
@@ -272,6 +276,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             buildingTitle.text = "Worker data unavailable";
             buildingDetails.text = string.Empty;
             workerState.text = string.Empty;
+            serviceCondition.text = string.Empty;
             messageText.text = "Wave controller is missing.";
             foreach (SourceCard card in sourceCards.Values) card.Button.gameObject.SetActive(false);
             upgradeButton.gameObject.SetActive(false);
@@ -309,6 +314,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             buildingTitle.text = "Choose a service building";
             buildingDetails.text = "Tap an open building on the island to view its seats and staffing.";
             workerState.text = string.Empty;
+            serviceCondition.text = string.Empty;
         }
         else
         {
@@ -327,7 +333,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             workerState.color = target.HasWorker ? new Color(0.49f, 0.83f, 0.58f)
                 : new Color(1f, 0.72f, 0.4f);
             if (TryNeedForKey(target.BuildingKey, out targetNeed))
-                buildingDetails.text += StatusText(targetNeed);
+                UpdateFocusedCondition(targetNeed, target.HasWorker, places);
         }
 
         UpdateUpgradeSection(target, upgradePhase);
@@ -497,11 +503,12 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             visibleIndex++;
 
             bool selected = selectedSourceNeed.HasValue && selectedSourceNeed.Value == need;
-            bool bottleneck = IsBottleneck(need);
+            bool hasSnapshot = TryGetSnapshot(need, out WaveNeedSnapshot snapshot);
+            bool bottleneck = hasSnapshot && snapshot.Status == WaveNeedStatus.Bottleneck;
             card.Background.color = selected ? new Color(0.18f, 0.46f, 0.34f, 1f)
-                : bottleneck ? new Color(0.40f, 0.22f, 0.20f, 0.98f)
+                : hasSnapshot ? WaveNeedPresentation.StatusBackground(snapshot.Status)
                 : new Color(0.12f, 0.32f, 0.27f, 0.98f);
-            card.Name.text = DisplayName(source) + StatusText(need);
+            card.Name.text = DisplayName(source) + StatusSuffix(need);
             card.Name.color = Color.white;
             sourceBaseDetails[need] = SourceDetails(need, source);
             card.Detail.text = sourceBaseDetails[need];
@@ -518,25 +525,54 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private string SourceDetails(ResortNeed need, BuildingSlot source)
     {
         int capacity = controller.TryGetServicePlaces(need, out int count) ? count : 0;
-        string text = "STAFFED  •  " + capacity + " places";
+        string text = "STAFFED  •  " + capacity + " SEATS";
         if (controller.TryGetServicePerformance(need, out ServicePerformance performance))
         {
-            text += "  •  " + (performance.Utilization * 100f).ToString("0") + "% speed";
+            text += "  •  " + (performance.Utilization * 100f).ToString("0") + "% SPEED";
             if (performance.EnergyBoosted) text += "  •  BOOSTED";
+        }
+        if (TryGetSnapshot(need, out WaveNeedSnapshot snapshot))
+        {
+            string diagnosis = WaveNeedPresentation.CapacityDiagnosis(source.HasWorker, capacity, snapshot);
+            if (diagnosis.Length > 0) text += "  •  " + diagnosis;
         }
         return text;
     }
 
-    private string StatusText(ResortNeed need)
+    private bool TryGetSnapshot(ResortNeed need, out WaveNeedSnapshot result)
     {
         foreach (WaveNeedSnapshot snapshot in snapshots)
         {
-            if (snapshot.Need == need && snapshot.Status == WaveNeedStatus.Bottleneck)
-                return "  •  BOTTLENECK";
-            if (snapshot.Need == need && snapshot.Status == WaveNeedStatus.Recovering)
-                return "  •  RECOVERING";
+            if (snapshot.Need != need) continue;
+            result = snapshot;
+            return true;
         }
-        return string.Empty;
+        result = default;
+        return false;
+    }
+
+    private string StatusSuffix(ResortNeed need)
+    {
+        if (!TryGetSnapshot(need, out WaveNeedSnapshot snapshot)) return string.Empty;
+        return "  •  <color=#" + ColorUtility.ToHtmlStringRGB(
+            WaveNeedPresentation.StatusColor(snapshot.Status)) + ">"
+            + WaveNeedPresentation.StatusLabel(snapshot.Status) + "</color>";
+    }
+
+    private void UpdateFocusedCondition(ResortNeed need, bool staffed, int places)
+    {
+        if (!TryGetSnapshot(need, out WaveNeedSnapshot snapshot))
+        {
+            serviceCondition.text = staffed ? "SERVICE READY" : "SERVICE READY  •  NO WORKER HERE";
+            serviceCondition.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Ok);
+            return;
+        }
+        string diagnosis = WaveNeedPresentation.CapacityDiagnosis(staffed, places, snapshot);
+        serviceCondition.text = "<color=#" + ColorUtility.ToHtmlStringRGB(
+            WaveNeedPresentation.StatusColor(snapshot.Status)) + ">"
+            + WaveNeedPresentation.StatusLabel(snapshot.Status) + "</color>"
+            + (diagnosis.Length > 0 ? "  •  <color=#FFB66F>" + diagnosis + "</color>" : string.Empty);
+        serviceCondition.color = Color.white;
     }
 
     private bool IsBottleneck(ResortNeed need)
@@ -688,6 +724,15 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             snapshots[i] = snapshot;
             break;
         }
+        BuildingSlot focused = !string.IsNullOrWhiteSpace(requestedBuildingKey)
+            ? FindByKey(requestedBuildingKey)
+            : destinationNeed.HasValue ? FindAvailable(destinationNeed.Value) : ResolveDestination();
+        if (focused != null && TryNeedForKey(focused.BuildingKey, out ResortNeed focusedNeed)
+            && focusedNeed == snapshot.Need)
+        {
+            int places = controller.TryGetServicePlaces(focusedNeed, out int count) ? count : 0;
+            UpdateFocusedCondition(focusedNeed, focused.HasWorker, places);
+        }
         if (focusedBoostNeed.HasValue && focusedBoostNeed.Value == snapshot.Need)
             UpdateBoostSection();
         if (!sourceCards.TryGetValue(snapshot.Need, out SourceCard card) || !card.Button.gameObject.activeSelf)
@@ -697,12 +742,14 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         controller.GetServicePlaceProgress(snapshot.Need, servicePlaceProgress);
         card.Ring.SetState(controller.GetConfiguredServicePlacesForLevel(source.Level),
             snapshot.Processing, snapshot.Status == WaveNeedStatus.Bottleneck, servicePlaceProgress);
-        if (sourceBaseDetails.TryGetValue(snapshot.Need, out string details))
-            card.Detail.text = details;
-        card.Name.text = DisplayName(source) + StatusText(snapshot.Need);
-        card.Background.color = snapshot.Status == WaveNeedStatus.Bottleneck
-            ? new Color(0.40f, 0.22f, 0.20f, 0.98f)
-            : new Color(0.12f, 0.32f, 0.27f, 0.98f);
+        sourceBaseDetails[snapshot.Need] = SourceDetails(snapshot.Need, source);
+        card.Detail.text = sourceBaseDetails[snapshot.Need];
+        card.Name.text = DisplayName(source) + StatusSuffix(snapshot.Need);
+        card.Background.color = selectedSourceNeed.HasValue && selectedSourceNeed.Value == snapshot.Need
+            ? new Color(0.18f, 0.46f, 0.34f, 1f)
+            : WaveNeedPresentation.StatusBackground(snapshot.Status);
+        card.Action.color = snapshot.Status == WaveNeedStatus.Bottleneck
+            ? new Color(1f, 0.65f, 0.53f) : new Color(0.77f, 0.93f, 0.81f);
     }
     private void HandleBuildingUpgraded(BuildingUpgradeInfo _)
     {

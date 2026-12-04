@@ -14,6 +14,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         public Image Background;
         public TMP_Text Name;
         public TMP_Text Trend;
+        public TMP_Text Status;
         public int DisplayedTrend;
         public TMP_Text Count;
         public Image Fill;
@@ -85,6 +86,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         controller.OnNeedProgressChanged += HandleNeedProgressChanged;
         controller.OnNeedStatusChanged += HandleNeedStatusChanged;
         controller.OnNeedStateChanged += HandleNeedStateChanged;
+        controller.OnServicePerformanceChanged += HandlePerformanceChanged;
         controller.OnArrivalProgressChanged += HandleArrivalProgressChanged;
         waveOverlayMode = IsLiveWave(controller.CurrentState);
         expanded = !waveOverlayMode;
@@ -115,6 +117,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         controller.OnNeedProgressChanged -= HandleNeedProgressChanged;
         controller.OnNeedStatusChanged -= HandleNeedStatusChanged;
         controller.OnNeedStateChanged -= HandleNeedStateChanged;
+        controller.OnServicePerformanceChanged -= HandlePerformanceChanged;
         controller.OnArrivalProgressChanged -= HandleArrivalProgressChanged;
     }
 
@@ -158,7 +161,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
             GameObject rowObject = new GameObject("NeedRow_" + need, typeof(RectTransform), typeof(CanvasRenderer));
             RectTransform rect = (RectTransform)rowObject.transform;
             rect.SetParent(expandedContent, false);
-            Place(rect, new Vector2(0f, 166f - index * 67f), new Vector2(820f, 60f));
+            Place(rect, new Vector2(0f, 166f - index * 75f), new Vector2(820f, 72f));
             WaveNeedRowUI row = rowObject.AddComponent<WaveNeedRowUI>();
             row.Initialize(need, IconFor(need), OpenManagement);
             row.SetNavigationAvailable(managementOpener != null);
@@ -188,18 +191,21 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         background.color = new Color(0.12f, 0.28f, 0.24f, 0.94f);
 
         TMP_Text name = WaveNeedRowUI.CreateText("NeedName", rect, new Vector2(-38f, 13f),
-            new Vector2(82f, 20f), 14f, TextAlignmentOptions.MidlineLeft);
+            new Vector2(82f, 20f), 16f, TextAlignmentOptions.MidlineLeft);
         name.text = WaveNeedPresentation.NameFor(need);
         name.color = Color.white;
         TMP_Text trend = WaveNeedRowUI.CreateText("QueueTrend", rect, new Vector2(17f, 13f),
             new Vector2(20f, 22f), 21f, TextAlignmentOptions.Center);
         trend.text = string.Empty;
         TMP_Text count = WaveNeedRowUI.CreateText("NeedCount", rect, new Vector2(56f, 13f),
-            new Vector2(56f, 20f), 14f, TextAlignmentOptions.MidlineRight);
+            new Vector2(56f, 20f), 16f, TextAlignmentOptions.MidlineRight);
         count.color = Color.white;
+        TMP_Text status = WaveNeedRowUI.CreateText("ServiceStatus", rect, new Vector2(0f, -6f),
+            new Vector2(148f, 18f), 17f, TextAlignmentOptions.Center);
+        status.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Ok);
 
-        Image track = CreateImage("ProgressTrack", rect, new Vector2(0f, -13f),
-            new Vector2(140f, 7f), new Color(0.04f, 0.13f, 0.13f, 0.95f));
+        Image track = CreateImage("ProgressTrack", rect, new Vector2(0f, -20f),
+            new Vector2(140f, 6f), new Color(0.04f, 0.13f, 0.13f, 0.95f));
         GameObject fillObject = new GameObject("ProgressFill", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
         RectTransform fillRect = (RectTransform)fillObject.transform;
         fillRect.SetParent(track.transform, false);
@@ -212,7 +218,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         fill.raycastTarget = false;
         card.SetActive(false);
         return new MiniNeedRow { Need = need, Rect = rect, Background = background,
-            Name = name, Trend = trend, Count = count, Fill = fill };
+            Name = name, Trend = trend, Status = status, Count = count, Fill = fill };
     }
 
     private void ApplyPanelLayout()
@@ -290,6 +296,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
                 row.SetSnapshot(snapshot);
                 row.SetQueueFeedback(snapshot.Waiting, snapshot.Processing,
                     queueTrends[snapshot.Need].Direction);
+                RefreshRowServiceInfo(row, snapshot);
                 row.gameObject.SetActive(true);
             }
             UpdateMiniNeed(snapshot);
@@ -312,10 +319,21 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         RectTransform fillRect = (RectTransform)row.Fill.transform;
         float ratio = total > 0 ? (float)completed / total : 0f;
         fillRect.anchorMax = new Vector2(ratio, 1f);
-        bool bottleneck = snapshot.Status == WaveNeedStatus.Bottleneck;
-        row.Fill.color = bottleneck ? new Color(0.84f, 0.36f, 0.31f) : WaveNeedPresentation.ColorFor(snapshot.Need);
-        row.Background.color = bottleneck ? new Color(0.4f, 0.22f, 0.2f, 0.96f)
-            : new Color(0.12f, 0.28f, 0.24f, 0.94f);
+        row.Status.text = WaveNeedPresentation.StatusLabel(snapshot.Status);
+        row.Status.color = WaveNeedPresentation.StatusColor(snapshot.Status);
+        row.Fill.color = snapshot.Status == WaveNeedStatus.Ok
+            ? WaveNeedPresentation.ColorFor(snapshot.Need)
+            : WaveNeedPresentation.StatusColor(snapshot.Status);
+        row.Background.color = WaveNeedPresentation.StatusBackground(snapshot.Status);
+    }
+
+    private void RefreshRowServiceInfo(WaveNeedRowUI row, WaveNeedSnapshot snapshot)
+    {
+        bool hasPerformance = controller.TryGetServicePerformance(snapshot.Need, out ServicePerformance performance);
+        bool staffed = hasPerformance && performance.Staffed;
+        bool boosted = hasPerformance && performance.EnergyBoosted;
+        int places = controller.TryGetServicePlaces(snapshot.Need, out int capacity) ? capacity : 0;
+        row.SetServiceInfo(staffed, places, boosted, snapshot);
     }
 
     private void UpdateArrivalText()
@@ -381,6 +399,8 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
             if (snapshot.Need != need) continue;
             snapshots[i] = new WaveNeedSnapshot(need, snapshot.Completed, snapshot.Total,
                 snapshot.Arrived, snapshot.Waiting, snapshot.Processing, status);
+            if (row != null && row.gameObject.activeSelf)
+                RefreshRowServiceInfo(row, snapshots[i]);
             UpdateMiniNeed(snapshots[i]);
             break;
         }
@@ -396,8 +416,21 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         {
             row.SetSnapshot(snapshot);
             row.SetQueueFeedback(snapshot.Waiting, snapshot.Processing, trend.Direction);
+            RefreshRowServiceInfo(row, snapshot);
         }
         UpdateMiniNeed(snapshot);
+    }
+
+    private void HandlePerformanceChanged(ServicePerformance performance)
+    {
+        if (!rows.TryGetValue(performance.Need, out WaveNeedRowUI row) || !row.gameObject.activeSelf)
+            return;
+        foreach (WaveNeedSnapshot snapshot in snapshots)
+            if (snapshot.Need == performance.Need)
+            {
+                RefreshRowServiceInfo(row, snapshot);
+                break;
+            }
     }
 
     private void ResetQueueTrends()

@@ -38,6 +38,60 @@ public static class WaveNeedPresentation
         }
     }
 
+    public static string BuildingNameFor(ResortNeed need)
+    {
+        switch (need)
+        {
+            case ResortNeed.Rooms: return "Reception";
+            case ResortNeed.Drinks: return "Beach Bar";
+            case ResortNeed.Food: return "Restaurant";
+            case ResortNeed.Relax: return "Pool";
+            case ResortNeed.OceanView: return "Bungalows";
+            default: return NameFor(need);
+        }
+    }
+
+    public static string StatusLabel(WaveNeedStatus status)
+    {
+        switch (status)
+        {
+            case WaveNeedStatus.Bottleneck: return "BOTTLENECK";
+            case WaveNeedStatus.Recovering: return "RECOVERING";
+            case WaveNeedStatus.Satisfied: return "SATISFIED";
+            default: return "OK";
+        }
+    }
+
+    public static Color StatusColor(WaveNeedStatus status)
+    {
+        switch (status)
+        {
+            case WaveNeedStatus.Bottleneck: return new Color(1f, 0.70f, 0.38f);
+            case WaveNeedStatus.Recovering: return new Color(0.48f, 0.91f, 0.80f);
+            case WaveNeedStatus.Satisfied: return new Color(0.60f, 0.91f, 0.62f);
+            default: return new Color(0.74f, 0.88f, 0.78f);
+        }
+    }
+
+    public static Color StatusBackground(WaveNeedStatus status)
+    {
+        switch (status)
+        {
+            case WaveNeedStatus.Bottleneck: return new Color(0.40f, 0.25f, 0.16f, 0.96f);
+            case WaveNeedStatus.Recovering: return new Color(0.10f, 0.34f, 0.34f, 0.96f);
+            case WaveNeedStatus.Satisfied: return new Color(0.16f, 0.35f, 0.23f, 0.96f);
+            default: return new Color(0.12f, 0.28f, 0.24f, 0.94f);
+        }
+    }
+
+    public static string CapacityDiagnosis(bool staffed, int places, WaveNeedSnapshot snapshot)
+    {
+        if (!staffed) return "NO WORKER HERE";
+        if (places > 0 && snapshot.Waiting > 0 && snapshot.Processing >= places)
+            return "NOT ENOUGH SEATS";
+        return string.Empty;
+    }
+
     public static string QueueArrow(int direction) => direction > 0 ? "↑" : direction < 0 ? "↓" : string.Empty;
 
     public static Color QueueTrendColor(int direction) => direction > 0
