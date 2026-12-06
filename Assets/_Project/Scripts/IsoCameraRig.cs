@@ -33,8 +33,13 @@ public class IsoCameraRig : MonoBehaviour
     bool waitForRelease;
     float lastPinchDistance;
     bool isPinching;
+    TapSelector tapSelector;
 
-    void Awake() => ApplyView();
+    void Awake()
+    {
+        tapSelector = FindAnyObjectByType<TapSelector>();
+        ApplyView();
+    }
 
     void OnValidate()
     {
@@ -44,6 +49,12 @@ public class IsoCameraRig : MonoBehaviour
 
     void Update()
     {
+        if (tapSelector != null && (pointerPress.action.WasPressedThisFrame() || touch1Press.action.WasPressedThisFrame()))
+        {
+            waitForRelease |= tapSelector.BlocksWorldInputAt(pointerPosition.action.ReadValue<Vector2>())
+                || (touch1Press.action.IsPressed() && tapSelector.BlocksWorldInputAt(touch1Position.action.ReadValue<Vector2>()));
+            if (waitForRelease) isPanning = isPinching = false;
+        }
         if (!HandlePinch())
             HandlePan();
 
@@ -86,6 +97,7 @@ public class IsoCameraRig : MonoBehaviour
 
     bool HandlePinch()
     {
+        if (waitForRelease && touch1Press.action.IsPressed()) return true;
         if (!touch1Press.action.IsPressed())
         {
             if (isPinching)
@@ -120,6 +132,7 @@ public class IsoCameraRig : MonoBehaviour
     {
         float y = scroll.action.ReadValue<Vector2>().y;
         if (Mathf.Approximately(y, 0f)) return;
+        if (tapSelector != null && tapSelector.BlocksWorldInputAt(pointerPosition.action.ReadValue<Vector2>())) return;
 
         SetZoom(cam.orthographicSize * (1f - Mathf.Sign(y) * scrollStep));
     }

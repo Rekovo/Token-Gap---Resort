@@ -11,11 +11,10 @@ public class TopBarDatabaseUI : MonoBehaviour
     [SerializeField] private TMP_Text moneyText;
     [SerializeField] private TMP_Text energyText;
     [SerializeField] private TMP_Text guestsText;
-    [SerializeField] private TMP_Text waveRewardText;
     [SerializeField] private GuestWaveController waveController;
 
-    private TMP_Text generatedRewardText;
     private TMP_Text generatedEnergyText;
+    private int? waveRewardCoins;
     private Coroutine resortValuePulse;
     private int displayedResortValue;
     private bool hasDisplayedResortValue;
@@ -26,6 +25,7 @@ public class TopBarDatabaseUI : MonoBehaviour
         ConfigureLabel(resortValueText, 430f, 42f, 24f);
         if (resortValueText != null) resortValueText.color = ResortValueColor;
         ConfigureLabel(moneyText, 300f, 34f, 22f);
+        if (moneyText != null) moneyText.richText = true;
         ConfigureLabel(guestsText, 260f, 32f, 21f);
 
         if (energyText == null && moneyText != null)
@@ -35,27 +35,6 @@ public class TopBarDatabaseUI : MonoBehaviour
             generatedEnergyText = energyText;
         }
         ConfigureLabel(energyText, 270f, 34f, 22f);
-
-        if (waveRewardText == null && moneyText != null)
-        {
-            // Keep the existing reward cue beneath Coins, outside the layout's item count.
-            GameObject rewardObject = new GameObject("WaveRewardText", typeof(RectTransform),
-                typeof(CanvasRenderer), typeof(TextMeshProUGUI));
-            rewardObject.transform.SetParent(moneyText.transform, false);
-            RectTransform rewardRect = (RectTransform)rewardObject.transform;
-            rewardRect.anchorMin = rewardRect.anchorMax = new Vector2(0f, 0f);
-            rewardRect.pivot = new Vector2(0f, 1f);
-            rewardRect.anchoredPosition = new Vector2(0f, -3f);
-            rewardRect.sizeDelta = new Vector2(300f, 30f);
-            waveRewardText = rewardObject.GetComponent<TMP_Text>();
-            waveRewardText.font = moneyText.font;
-            waveRewardText.fontSize = 25f;
-            waveRewardText.color = new Color(0.68f, 0.95f, 0.72f);
-            waveRewardText.alignment = TextAlignmentOptions.MidlineLeft;
-            waveRewardText.raycastTarget = false;
-            waveRewardText.text = string.Empty;
-            generatedRewardText = waveRewardText;
-        }
     }
 
     private void FindController()
@@ -135,13 +114,14 @@ public class TopBarDatabaseUI : MonoBehaviour
 
     private void HandleWaveResult(float satisfaction, int rating, int coins)
     {
-        if (waveRewardText != null) waveRewardText.text = $"+{coins:N0}";
+        waveRewardCoins = coins;
+        UpdateMoney();
     }
 
     private void HandleWaveStarted(int _)
     {
-        if (waveRewardText != null) waveRewardText.text = string.Empty;
-        UpdateGuests();
+        waveRewardCoins = null;
+        UpdateMoney();
     }
 
     private void HandleWaveStateChanged(GuestWaveState _) => UpdateGuests();
@@ -157,7 +137,13 @@ public class TopBarDatabaseUI : MonoBehaviour
     {
         FindController();
         if (waveController == null) return;
-        if (moneyText != null) moneyText.text = "Coins: " + waveController.CurrentCoins.ToString("N0");
+        if (moneyText != null)
+        {
+            string balance = $"Coins: {waveController.CurrentCoins:N0}";
+            if (waveRewardCoins.HasValue)
+                balance += $"  <color=#AEF2B8><size=75%>+{waveRewardCoins.Value:N0}</size></color>";
+            moneyText.text = balance;
+        }
         if (energyText != null) energyText.text = "Energy: " + waveController.CurrentEnergy.ToString("N0");
         UpdateGuests();
     }
@@ -202,7 +188,6 @@ public class TopBarDatabaseUI : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (generatedRewardText != null) Destroy(generatedRewardText.gameObject);
         if (generatedEnergyText != null) Destroy(generatedEnergyText.gameObject);
     }
 }
