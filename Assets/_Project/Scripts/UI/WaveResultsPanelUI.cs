@@ -4,6 +4,35 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
+public sealed class WaveUpgradeRecommendation
+{
+    public ResortNeed Need { get; }
+    public string BuildingKey { get; }
+    public string BuildingName { get; }
+    public string NeedName { get; }
+    public int CurrentLevel { get; }
+    public int NextLevel => CurrentLevel + 1;
+    public int CurrentCapacity { get; }
+    public int NextCapacity { get; }
+    public int CoinCost { get; }
+    public double BottleneckSeconds { get; }
+    public string Reason => NeedName + " had a bottleneck; more places may reduce waiting.";
+
+    public WaveUpgradeRecommendation(ResortNeed need, string buildingKey, string buildingName, string needName,
+        int currentLevel, int currentCapacity, int nextCapacity, int coinCost, double bottleneckSeconds)
+    {
+        Need = need;
+        BuildingKey = buildingKey;
+        BuildingName = buildingName;
+        NeedName = needName;
+        CurrentLevel = currentLevel;
+        CurrentCapacity = currentCapacity;
+        NextCapacity = nextCapacity;
+        CoinCost = coinCost;
+        BottleneckSeconds = bottleneckSeconds;
+    }
+}
+
 /// <summary>Read-only presentation of one committed wave result.</summary>
 public sealed class WaveResultsPanelUI : MonoBehaviour
 {
@@ -44,6 +73,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
     private TMP_Text recommendationText;
 
     public bool IsShowing => gameObject.activeSelf;
+    public WaveUpgradeRecommendation CurrentUpgradeRecommendation { get; private set; }
 
     public void Initialize(GuestWaveController waveController, Action onContinue)
     {
@@ -53,9 +83,9 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
 
     public void Show(WaveCompletionResult live, SavedWaveResult saved)
     {
-        if (live == null) return;
+        if (live == null && saved == null) return;
         if (heading == null) BuildUI();
-        if (saved != null && saved.CompletionToken != live.CompletionToken) saved = null;
+        if (live != null && saved != null && saved.CompletionToken != live.CompletionToken) saved = null;
 
         int wave = saved?.WaveNumber ?? live.WaveNumber;
         int rating = saved?.Rating ?? live.Rating;
@@ -65,7 +95,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         int completed = saved?.CompletedNeedUnits ?? live.CompletedNeedUnits;
         int total = saved?.TotalNeedUnits ?? live.TotalNeedUnits;
         int guests = saved?.VisualGuestCount ?? live.VisualGuestCount;
-        bool hasCompletedGuestCount = controller != null && controller.CurrentState == GuestWaveState.Completed
+        bool hasCompletedGuestCount = live != null && controller != null && controller.CurrentState == GuestWaveState.Completed
             && controller.LatestCompletedResult?.CompletionToken == live.CompletionToken;
         List<ServiceView> services = ReadServices(live, saved);
 
@@ -84,7 +114,8 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         needUnitsText.text = "Need units: " + completed + "/" + total;
         summaryText.text = completed == total ? "Every recorded need unit was served."
             : completed + " of " + total + " need units were served.";
-        recommendationText.text = Recommendation(services);
+        CurrentUpgradeRecommendation = FindUpgradeRecommendation(services, out bool anyBottleneck);
+        recommendationText.text = Recommendation(CurrentUpgradeRecommendation, anyBottleneck);
 
         for (int i = 0; i < rows.Count; i++)
         {
@@ -118,6 +149,9 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
 
     public void Hide() => gameObject.SetActive(false);
 
+    public WaveUpgradeRecommendation GetUpgradeRecommendation(SavedWaveResult saved) => saved == null
+        ? null : FindUpgradeRecommendation(ReadServices(null, saved), out _);
+
     private List<ServiceView> ReadServices(WaveCompletionResult live, SavedWaveResult saved)
     {
         var result = new List<ServiceView>(5);
@@ -149,19 +183,23 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         return result;
     }
 
-    private string Recommendation(List<ServiceView> services)
+    private WaveUpgradeRecommendation FindUpgradeRecommendation(List<ServiceView> services, out bool anyBottleneck)
     {
         ServiceView best = null;
         int bestCapacity = 0;
         int bestNextCapacity = 0;
-        bool anyBottleneck = false;
+        int bestLevel = 0;
+        int bestCost = 0;
+        anyBottleneck = false;
         foreach (ServiceView service in services)
         {
             if (!service.BottleneckSeconds.HasValue || service.BottleneckSeconds.Value <= 0d) continue;
             anyBottleneck = true;
             if (controller == null || !controller.TryGetUnlockedServiceLevel(service.Need, out int level)
-                || level >= 3 || controller.GetBuildingUpgradeCost(BuildingKey(service.Need)) < 0)
+                || level >= 3)
                 continue;
+            int cost = controller.GetBuildingUpgradeCost(BuildingKey(service.Need));
+            if (cost < 0) continue;
             int current = controller.GetConfiguredServicePlacesForLevel(level);
             int next = controller.GetConfiguredServicePlacesForLevel(level + 1);
             if (next <= current || (best != null
@@ -170,11 +208,20 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
             best = service;
             bestCapacity = current;
             bestNextCapacity = next;
+            bestLevel = level;
+            bestCost = cost;
         }
-        if (best != null)
-            return "OPTIONAL: Consider upgrading " + BuildingName(best.Need) + " (" + bestCapacity
-                + " → " + bestNextCapacity + " places). " + WaveNeedPresentation.NameFor(best.Need)
-                + " had a bottleneck; more places may reduce waiting.";
+        return best == null ? null : new WaveUpgradeRecommendation(best.Need, BuildingKey(best.Need),
+            BuildingName(best.Need), WaveNeedPresentation.NameFor(best.Need), bestLevel,
+            bestCapacity, bestNextCapacity, bestCost, best.BottleneckSeconds.Value);
+    }
+
+    private static string Recommendation(WaveUpgradeRecommendation recommendation, bool anyBottleneck)
+    {
+        if (recommendation != null)
+            return "OPTIONAL: Consider upgrading " + recommendation.BuildingName + " ("
+                + recommendation.CurrentCapacity + " → " + recommendation.NextCapacity + " places). "
+                + recommendation.Reason;
         return anyBottleneck ? "Bottlenecks were recorded, but no eligible capacity upgrade is available."
             : "No bottlenecks were recorded. No capacity upgrade is suggested.";
     }
@@ -280,7 +327,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         label.fontSizeMin = sizeInPoints - 2f;
         label.fontSizeMax = sizeInPoints;
         label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
         return label;
     }
 
