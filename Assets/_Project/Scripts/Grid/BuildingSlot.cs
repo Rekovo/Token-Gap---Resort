@@ -85,7 +85,8 @@ public class BuildingSlot : MonoBehaviour
         if (controller == null) controller = FindAnyObjectByType<GuestWaveController>();
         if (controller != null && controller.CurrentState != GuestWaveState.Ready
             && controller.CurrentState != GuestWaveState.Active
-            && controller.CurrentState != GuestWaveState.Resolving)
+            && controller.CurrentState != GuestWaveState.Resolving
+            && !controller.IsPrototypeComplete)
             return false;
         if (!database.MoveWorker(PlayerId, buildingKey, target.buildingKey)) return false;
         RefreshPersistedState();

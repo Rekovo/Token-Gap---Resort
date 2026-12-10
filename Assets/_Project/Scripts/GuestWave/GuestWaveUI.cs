@@ -17,6 +17,7 @@ public class GuestWaveUI : MonoBehaviour
             controller.OnWaveCompleted += HandleWaveChanged;
             controller.OnWaveResult += HandleWaveResult;
             controller.OnWaveStateChanged += HandleWaveStateChanged;
+            controller.OnPostWaveProgressChanged += HandlePostWaveProgressChanged;
         }
         UpdateWaveUI();
     }
@@ -29,11 +30,13 @@ public class GuestWaveUI : MonoBehaviour
             controller.OnWaveCompleted -= HandleWaveChanged;
             controller.OnWaveResult -= HandleWaveResult;
             controller.OnWaveStateChanged -= HandleWaveStateChanged;
+            controller.OnPostWaveProgressChanged -= HandlePostWaveProgressChanged;
         }
     }
 
     private void HandleWaveChanged(int _) => UpdateWaveUI();
     private void HandleWaveChanged() => UpdateWaveUI();
+    private void HandlePostWaveProgressChanged(PostWaveProgress _) => UpdateWaveUI();
     private void HandleWaveStateChanged(GuestWaveState state)
     {
         if (state == GuestWaveState.Ready && waveResultText != null)
@@ -45,6 +48,11 @@ public class GuestWaveUI : MonoBehaviour
         if (waveResultText != null)
             waveResultText.text = $"Guests served · {(rating == 6 ? "Perfect Stay" : rating + " stars")} · {satisfaction:P0} · +{coins} Coins";
         UpdateWaveUI();
+    }
+
+    public void ClearWaveResultFeedback()
+    {
+        if (waveResultText != null) waveResultText.text = string.Empty;
     }
 
     private void Start()
@@ -92,7 +100,7 @@ public class GuestWaveUI : MonoBehaviour
                 break;
 
             case GuestWaveState.Completed:
-                waveStatusText.text = "Wave: Completed";
+                waveStatusText.text = controller.IsPrototypeComplete ? "All waves complete" : "Wave: Completed";
                 startWaveButton.interactable = false;
                 break;
         }

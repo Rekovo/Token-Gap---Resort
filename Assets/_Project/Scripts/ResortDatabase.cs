@@ -167,6 +167,24 @@ public class ResortDatabase : IDisposable
             "ALTER TABLE WAVE_RUN ADD COLUMN completed_need_units INTEGER",
             "ALTER TABLE WAVE_RUN ADD COLUMN visual_guest_count INTEGER"
         },
+        new[] {
+            // Legacy runs are left untouched, including any historical duplicate wave numbers.
+            "ALTER TABLE WAVE_RUN ADD COLUMN progression_reward INTEGER NOT NULL DEFAULT 0 CHECK (progression_reward IN (0,1))",
+            "CREATE UNIQUE INDEX ux_wave_run_progression_reward ON WAVE_RUN(player_id, wave_number) WHERE progression_reward = 1",
+            @"CREATE TABLE POST_WAVE_PROGRESS (
+                player_id TEXT PRIMARY KEY REFERENCES PLAYER(player_id),
+                wave_number INTEGER NOT NULL CHECK (wave_number BETWEEN 1 AND 8),
+                completion_token TEXT NOT NULL,
+                step INTEGER NOT NULL CHECK (step BETWEEN 1 AND 4))"
+        },
+        new[] {
+            "ALTER TABLE PLAYER ADD COLUMN prototype_completion_acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (prototype_completion_acknowledged IN (0,1))",
+            // Historical completed Wave 8 saves have already passed their post-wave flow.
+            @"UPDATE PLAYER SET prototype_completion_acknowledged = 1
+                WHERE highest_wave_completed >= 8 AND NOT EXISTS (
+                    SELECT 1 FROM POST_WAVE_PROGRESS p WHERE p.player_id = PLAYER.player_id
+                    AND p.step BETWEEN 1 AND 3)"
+        },
     };
 
     private void Migrate()
@@ -208,7 +226,9 @@ public class ResortDatabase : IDisposable
         if (db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM PLAYER WHERE
             resort_value < 0 OR resort_value > 2147483647 OR typeof(resort_value) <> 'integer'
             OR highest_wave_completed < 0 OR highest_wave_completed >= 2147483647
-            OR typeof(highest_wave_completed) <> 'integer'") != 0
+            OR typeof(highest_wave_completed) <> 'integer'
+            OR prototype_completion_acknowledged NOT IN (0,1)
+            OR (prototype_completion_acknowledged = 1 AND highest_wave_completed < 8)") != 0
             || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM CURRENCY_BALANCE WHERE
                 amount < 0 OR amount > 2147483647 OR typeof(amount) <> 'integer'") != 0
             || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM BUILDING_STATE s
@@ -226,6 +246,14 @@ public class ResortDatabase : IDisposable
                     <> (SELECT COUNT(*) FROM BUILDING_DEFINITION)
                 OR (SELECT SUM(s.workers_assigned) FROM BUILDING_STATE s WHERE s.player_id = p.player_id)
                     <> (SELECT COUNT(*) - 1 FROM BUILDING_STATE s WHERE s.player_id = p.player_id AND s.is_unlocked = 1)") != 0
+            || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM POST_WAVE_PROGRESS p
+                JOIN PLAYER owner ON owner.player_id = p.player_id
+                WHERE p.wave_number <> owner.highest_wave_completed
+                OR (owner.prototype_completion_acknowledged = 1 AND p.step BETWEEN 1 AND 3)
+                OR NOT EXISTS (
+                    SELECT 1 FROM WAVE_RUN r WHERE r.player_id = p.player_id
+                    AND r.wave_number = p.wave_number AND r.completion_token = p.completion_token
+                    AND r.status = 'COMPLETE' AND r.progression_reward = 1)") != 0
             || db.Query<ForeignKeyProblem>("PRAGMA foreign_key_check;").Count != 0)
             throw new InvalidDataException("Saved resort progression is invalid. The original save has been preserved.");
     }
@@ -235,8 +263,74 @@ public class ResortDatabase : IDisposable
     public int GetResortValue(string playerId) => db.ExecuteScalar<int>(
         "SELECT resort_value FROM PLAYER WHERE player_id = ?", playerId);
 
+    public bool IsPrototypeCompletionAcknowledged(string playerId) => db.ExecuteScalar<int>(
+        "SELECT prototype_completion_acknowledged FROM PLAYER WHERE player_id = ?", playerId) == 1;
+
+    public bool AcknowledgePrototypeCompletion(string playerId) => db.Execute(@"
+        UPDATE PLAYER SET prototype_completion_acknowledged = 1
+        WHERE player_id = ? AND highest_wave_completed = 8
+          AND prototype_completion_acknowledged = 0
+          AND NOT EXISTS (SELECT 1 FROM POST_WAVE_PROGRESS p
+              WHERE p.player_id = PLAYER.player_id AND p.step BETWEEN 1 AND 3)", playerId) == 1;
+
     // Eligibility remains derived from ownership and completed milestones, including Later choices.
     public int GetNextWaveNumber(string playerId) => checked(GetHighestWaveCompleted(playerId) + 1);
+
+    public int GetNextPlayableWaveNumber(string playerId)
+    {
+        int completed = GetHighestWaveCompleted(playerId);
+        return completed >= 8 || GetPostWaveProgress(playerId).IsPending ? 0 : completed + 1;
+    }
+
+    public PostWaveProgress GetPostWaveProgress(string playerId)
+    {
+        var rows = db.Query<PostWaveProgressRow>(
+            "SELECT wave_number, completion_token, step FROM POST_WAVE_PROGRESS WHERE player_id = ?", playerId);
+        if (rows.Count != 0)
+            return new PostWaveProgress(rows[0].wave_number, rows[0].completion_token, (PostWaveStep)rows[0].step);
+        int completed = GetHighestWaveCompleted(playerId);
+        return new PostWaveProgress(completed, null,
+            completed == 0 ? PostWaveStep.None : PostWaveStep.FlowCompleted);
+    }
+
+    public bool AcknowledgeWaveResults(string playerId, int waveNumber, string completionToken) =>
+        AdvancePostWave(playerId, waveNumber, completionToken, PostWaveStep.ResultsPending,
+            PostWaveStep.UpgradeSuggestionPending);
+
+    public bool AdvancePastUpgradeSuggestion(string playerId, int waveNumber, string completionToken)
+    {
+        bool advanced = false;
+        db.RunInTransaction(() =>
+        {
+            PostWaveStep next = StepAfterUpgradeSuggestion(playerId, waveNumber);
+            advanced = AdvancePostWave(playerId, waveNumber, completionToken,
+                PostWaveStep.UpgradeSuggestionPending, next);
+        });
+        return advanced;
+    }
+
+    private PostWaveStep StepAfterUpgradeSuggestion(string playerId, int waveNumber)
+    {
+        string area = waveNumber == 3 ? "POOL" : waveNumber == 6 ? "BUNGALOWS" : null;
+        return area != null && IsAreaEligible(playerId, area)
+            ? PostWaveStep.AreaUnlockPending : PostWaveStep.FlowCompleted;
+    }
+
+    public bool ResolveAreaUnlock(string playerId, int waveNumber, string completionToken) =>
+        AdvancePostWave(playerId, waveNumber, completionToken, PostWaveStep.AreaUnlockPending,
+            PostWaveStep.FlowCompleted);
+
+    private bool AdvancePostWave(string playerId, int waveNumber, string completionToken,
+        PostWaveStep expected, PostWaveStep next)
+    {
+        if (waveNumber < 1 || waveNumber > 8 || string.IsNullOrWhiteSpace(completionToken)) return false;
+        return db.Execute(@"UPDATE POST_WAVE_PROGRESS SET step = ?
+            WHERE player_id = ? AND wave_number = ? AND completion_token = ? AND step = ?
+              AND EXISTS (SELECT 1 FROM WAVE_RUN WHERE player_id = ? AND wave_number = ?
+                  AND completion_token = ? AND status = 'COMPLETE' AND progression_reward = 1)",
+            (int)next, playerId, waveNumber, completionToken, (int)expected,
+            playerId, waveNumber, completionToken) == 1;
+    }
 
     public int GetCurrencyAmount(string playerId, string currencyCode)
     {
@@ -277,9 +371,9 @@ public class ResortDatabase : IDisposable
     }
 
     /// <summary>
-    /// Commits one completed wave and its currency rewards atomically. The unique
-    /// completion token makes retries/reopening the same result idempotent, while a
-    /// replayed wave can use a fresh token and receive a new reward.
+    /// Commits one completed wave, its currency rewards and Results pending atomically.
+    /// Only retrying the same completion token is idempotent; another run of that wave
+    /// is rejected even when it has a new token.
     /// </summary>
     public bool RecordWaveCompletionOnce(string playerId, WaveCompletionResult result, int resortValueGain = 0)
     {
@@ -288,14 +382,29 @@ public class ResortDatabase : IDisposable
         bool recorded = false;
         db.RunInTransaction(() =>
         {
-            int existing = db.ExecuteScalar<int>("SELECT COUNT(*) FROM WAVE_RUN WHERE completion_token = ?", result.CompletionToken);
+            int existing = db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM WAVE_RUN
+                WHERE completion_token = ? AND player_id = ? AND wave_number = ? AND status = 'COMPLETE'",
+                result.CompletionToken, playerId, result.WaveNumber);
             if (existing != 0) return;
+            if (db.ExecuteScalar<int>("SELECT COUNT(*) FROM WAVE_RUN WHERE completion_token = ?", result.CompletionToken) != 0)
+                throw new InvalidOperationException("Completion token belongs to another wave.");
+
+            int highest = GetHighestWaveCompleted(playerId);
+            if (result.WaveNumber > 8 || result.WaveNumber != highest + 1)
+                throw new InvalidOperationException("Wave completion is out of progression order.");
+            if (db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM WAVE_RUN
+                WHERE player_id = ? AND wave_number = ? AND status = 'COMPLETE'",
+                playerId, result.WaveNumber) != 0)
+                throw new InvalidOperationException("This wave already has a completed result.");
+            PostWaveProgress previous = GetPostWaveProgress(playerId);
+            if (previous.Step != PostWaveStep.None && previous.Step != PostWaveStep.FlowCompleted)
+                throw new InvalidOperationException("The previous post-wave flow is still pending.");
 
             int inserted = db.Execute(@"INSERT OR IGNORE INTO WAVE_RUN
                 (player_id, wave_number, status, arrival_closed, rating, satisfaction_pct,
                  coins_awarded, energy_awarded, completion_token, started_at, completed_at,
-                 total_need_units, completed_need_units, visual_guest_count)
-                VALUES (?, ?, 'COMPLETE', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 total_need_units, completed_need_units, visual_guest_count, progression_reward)
+                VALUES (?, ?, 'COMPLETE', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
                 playerId, result.WaveNumber, result.Rating, result.Satisfaction * 100f,
                 result.Coins, result.Energy, result.CompletionToken, result.StartedAtUnixSeconds,
                 result.CompletedAtUnixSeconds, result.TotalNeedUnits, result.CompletedNeedUnits,
@@ -313,6 +422,11 @@ public class ResortDatabase : IDisposable
 
             int progressed = db.Execute("UPDATE PLAYER SET highest_wave_completed = MAX(highest_wave_completed, ?) WHERE player_id = ?", result.WaveNumber, playerId);
             if (progressed != 1) throw new InvalidOperationException("Player progression could not be saved.");
+            db.Execute(@"INSERT INTO POST_WAVE_PROGRESS (player_id, wave_number, completion_token, step)
+                VALUES (?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET
+                wave_number = excluded.wave_number, completion_token = excluded.completion_token,
+                step = excluded.step", playerId, result.WaveNumber, result.CompletionToken,
+                (int)PostWaveStep.ResultsPending);
             db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE (player_id, currency_code, amount) VALUES (?, 'COINS', 0)", playerId);
             db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE (player_id, currency_code, amount) VALUES (?, 'ENERGY', 0)", playerId);
             if (GetCurrencyAmount(playerId, "COINS") > int.MaxValue - result.Coins
@@ -482,13 +596,21 @@ public class ResortDatabase : IDisposable
     }
 
     public bool TryUpgradeBuilding(string playerId, string buildingKey, int coinCost,
-        int resortValueGain = 0, int? expectedLevel = null)
+        int resortValueGain = 0, int? expectedLevel = null, string postWaveCompletionToken = null)
     {
         if (coinCost < 0) throw new ArgumentOutOfRangeException(nameof(coinCost));
         if (resortValueGain < 0) throw new ArgumentOutOfRangeException(nameof(resortValueGain));
         bool upgraded = false;
         db.RunInTransaction(() =>
         {
+            int completedWave = 0;
+            if (postWaveCompletionToken != null)
+            {
+                PostWaveProgress progress = GetPostWaveProgress(playerId);
+                if (progress.Step != PostWaveStep.UpgradeSuggestionPending
+                    || progress.CompletionToken != postWaveCompletionToken) return;
+                completedWave = progress.CompletedWaveNumber;
+            }
             int level = db.ExecuteScalar<int>("SELECT level FROM BUILDING_STATE WHERE player_id = ? AND building_key = ? AND is_unlocked = 1", playerId, buildingKey);
             if (level < 1 || level >= 3) return;
             if (expectedLevel.HasValue && level != expectedLevel.Value) return;
@@ -500,6 +622,10 @@ public class ResortDatabase : IDisposable
             IncreaseResortValue(playerId, resortValueGain);
             if (coinCost > 0)
                 db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, created_at) VALUES (?, 'COINS', ?, 'BUILDING_UPGRADE', ?)", playerId, -coinCost, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if (postWaveCompletionToken != null && !AdvancePostWave(playerId, completedWave,
+                postWaveCompletionToken, PostWaveStep.UpgradeSuggestionPending,
+                StepAfterUpgradeSuggestion(playerId, completedWave)))
+                throw new InvalidOperationException("Suggested upgrade could not advance its post-wave step.");
             upgraded = true;
         });
         return upgraded;
@@ -541,6 +667,38 @@ public class ResortDatabase : IDisposable
 }
 
     public void Dispose() => db?.Close();
+}
+
+public enum PostWaveStep
+{
+    None = 0,
+    ResultsPending = 1,
+    UpgradeSuggestionPending = 2,
+    AreaUnlockPending = 3,
+    FlowCompleted = 4
+}
+
+public sealed class PostWaveProgress
+{
+    public int CompletedWaveNumber { get; }
+    public string CompletionToken { get; }
+    public PostWaveStep Step { get; }
+    public bool IsPending => Step == PostWaveStep.ResultsPending
+        || Step == PostWaveStep.UpgradeSuggestionPending || Step == PostWaveStep.AreaUnlockPending;
+
+    public PostWaveProgress(int completedWaveNumber, string completionToken, PostWaveStep step)
+    {
+        CompletedWaveNumber = completedWaveNumber;
+        CompletionToken = completionToken;
+        Step = step;
+    }
+}
+
+public sealed class PostWaveProgressRow
+{
+    public int wave_number { get; set; }
+    public string completion_token { get; set; }
+    public int step { get; set; }
 }
 
 [Table("PLAYER")]

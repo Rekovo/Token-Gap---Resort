@@ -53,6 +53,13 @@ public class GuestWaveController : MonoBehaviour
     public event Action OnCurrencyChanged;
     public int TotalGuests { get; private set; }
     public WaveCompletionResult LatestCompletedResult { get; private set; }
+    public PostWaveProgress PostWaveProgress => database?.GetPostWaveProgress(playerId);
+    public int CompletedWaveNumber => database?.GetHighestWaveCompleted(playerId) ?? 0;
+    public bool IsPrototypeComplete => CompletedWaveNumber >= 8 && PostWaveProgress?.IsPending == false;
+    public bool IsPrototypeCompletionAcknowledged =>
+        database != null && database.IsPrototypeCompletionAcknowledged(playerId);
+    public int NextAvailableWaveNumber => database?.GetNextPlayableWaveNumber(playerId) ?? 0;
+    public event Action<PostWaveProgress> OnPostWaveProgressChanged;
     public SavedWaveResult GetSavedWaveResult(string completionToken) =>
         database?.GetCompletedWaveResult(playerId, completionToken);
     public SavedWaveResult GetLatestSavedWaveResult() => database?.GetLatestCompletedWaveResult(playerId);
@@ -60,7 +67,8 @@ public class GuestWaveController : MonoBehaviour
     public int GuestsLeft { get; private set; }
     public float Elapsed => simulation != null ? simulation.Elapsed : 0f;
     public string ServiceDiagnostics => simulation != null ? simulation.DrainStatus : "Wave not running.";
-    public WaveDefinition CurrentWaveDefinition => activeWaveDefinition ?? ResolveNextWaveDefinition();
+    public WaveDefinition CurrentWaveDefinition => IsPrototypeComplete ? null
+        : activeWaveDefinition ?? ResolveNextWaveDefinition();
     public float WaveDuration => balanceConfig != null ? balanceConfig.WaveTimer : 0f;
     public float NeedArrivalWindow => balanceConfig != null ? balanceConfig.NeedArrivalWindow : 0f;
     public int CurrentCoins => database != null ? database.GetCurrencyAmount(playerId, "COINS") : 0;
@@ -110,6 +118,7 @@ public class GuestWaveController : MonoBehaviour
     private bool suddenRushScheduled;
     private bool simulationFinished;
     private string activeWaveCompletionToken;
+    private string suggestedUpgradeBuildingKey;
     private long activeWaveStartedAtUnixSeconds;
     private float nextCompletionSaveAttemptTime;
     private float finalSatisfaction;
@@ -123,6 +132,8 @@ public class GuestWaveController : MonoBehaviour
         {
         database = new ResortDatabase();
         database.CreateNewPlayer(playerId);
+        if (database.GetPostWaveProgress(playerId).IsPending || database.GetHighestWaveCompleted(playerId) >= 8)
+            CurrentState = GuestWaveState.Completed;
         WaveDefinition next = ResolveNextWaveDefinition();
         TotalGuests = next != null ? next.VisualGuestCount : 0;
         }
@@ -156,6 +167,7 @@ public class GuestWaveController : MonoBehaviour
 
     public void StartWaveFromButton()
     {
+        if (CompletedWaveNumber >= 8) return;
         WaveDefinition next = ResolveNextWaveDefinition();
         if (next != null) StartWave(next.VisualGuestCount);
         else Debug.LogError("All scripted waves are complete or no WaveDefinition is configured.", this);
@@ -164,7 +176,7 @@ public class GuestWaveController : MonoBehaviour
     public void StartWave(int guestCount)
     {
         if (database == null || !string.IsNullOrEmpty(SaveLoadError)) return;
-        if (CurrentState != GuestWaveState.Ready || guestCount <= 0) return;
+        if (CurrentState != GuestWaveState.Ready || guestCount <= 0 || NextAvailableWaveNumber == 0) return;
         activeWaveDefinition = ResolveNextWaveDefinition();
         if (balanceConfig == null || activeWaveDefinition == null)
         {
@@ -354,6 +366,8 @@ public class GuestWaveController : MonoBehaviour
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds(), simulation.FinalNeedResults);
             rewardRecorded = database.RecordWaveCompletionOnce(playerId, result,
                 balanceConfig.ResortValueForWave(finalRating));
+            if (!rewardRecorded && database.GetCompletedWaveResult(playerId, result.CompletionToken) == null)
+                throw new InvalidOperationException("The completed wave belongs to another run.");
         }
         catch (Exception error)
         {
@@ -369,6 +383,7 @@ public class GuestWaveController : MonoBehaviour
             OnResortValueChanged?.Invoke(CurrentResortValue);
         }
         ChangeState(GuestWaveState.Completed);
+        OnPostWaveProgressChanged?.Invoke(PostWaveProgress);
         OnWaveResult?.Invoke(finalSatisfaction, finalRating, finalCoins);
         OnDetailedWaveResult?.Invoke(result);
     }
@@ -408,7 +423,8 @@ public class GuestWaveController : MonoBehaviour
 
     public void PrepareNextWave()
     {
-        if (CurrentState == GuestWaveState.Completed)
+        if (CurrentState == GuestWaveState.Completed && PostWaveProgress?.IsPending == false
+            && CompletedWaveNumber < 8)
         {
             simulation = null;
             activeWaveDefinition = null;
@@ -416,6 +432,27 @@ public class GuestWaveController : MonoBehaviour
             TotalGuests = next != null ? next.VisualGuestCount : 0;
             ChangeState(GuestWaveState.Ready);
         }
+    }
+
+    public bool AcknowledgeWaveResults() => AdvancePostWave(progress => database.AcknowledgeWaveResults(
+        playerId, progress.CompletedWaveNumber, progress.CompletionToken));
+
+    public bool AdvancePastUpgradeSuggestion() => AdvancePostWave(progress => database.AdvancePastUpgradeSuggestion(
+        playerId, progress.CompletedWaveNumber, progress.CompletionToken));
+
+    public bool ResolveAreaUnlock() => AdvancePostWave(progress => database.ResolveAreaUnlock(
+        playerId, progress.CompletedWaveNumber, progress.CompletionToken));
+
+    public bool AcknowledgePrototypeCompletion() => database != null && IsPrototypeComplete
+        && database.AcknowledgePrototypeCompletion(playerId);
+
+    private bool AdvancePostWave(Func<PostWaveProgress, bool> transition)
+    {
+        if (database == null || CurrentState != GuestWaveState.Completed) return false;
+        PostWaveProgress progress = PostWaveProgress;
+        if (progress == null || !progress.IsPending || !transition(progress)) return false;
+        OnPostWaveProgressChanged?.Invoke(PostWaveProgress);
+        return true;
     }
 
     /// <summary>Unlocks a purchased service and assigns its one new Worker in the same save transaction.</summary>
@@ -456,6 +493,14 @@ public class GuestWaveController : MonoBehaviour
         return cost >= 0 && database.GetCurrencyAmount(playerId, "COINS") >= cost;
     }
 
+    public void FocusPostWaveUpgradePurchase(string buildingKey)
+    {
+        suggestedUpgradeBuildingKey = PostWaveProgress?.Step == PostWaveStep.UpgradeSuggestionPending
+            ? buildingKey : null;
+    }
+
+    public void ClearPostWaveUpgradePurchase() => suggestedUpgradeBuildingKey = null;
+
     /// <summary>Returns the configured cost of the next legal level, or -1 when no upgrade is available.</summary>
     public int GetBuildingUpgradeCost(string buildingKey)
     {
@@ -477,9 +522,14 @@ public class GuestWaveController : MonoBehaviour
 
         int nextLevel = before.level + 1;
         int cost = balanceConfig.BuildingUpgradeCost(nextLevel);
+        PostWaveProgress progress = PostWaveProgress;
+        string postWaveToken = buildingKey == suggestedUpgradeBuildingKey
+            && progress?.Step == PostWaveStep.UpgradeSuggestionPending
+            ? progress.CompletionToken : null;
         if (cost < 0 || database.GetCurrencyAmount(playerId, "COINS") < cost
             || !database.TryUpgradeBuilding(playerId, buildingKey, cost,
-                balanceConfig.ResortValueForUpgrade(nextLevel), before.level)) return false;
+                balanceConfig.ResortValueForUpgrade(nextLevel), before.level, postWaveToken)) return false;
+        if (postWaveToken != null) OnPostWaveProgressChanged?.Invoke(PostWaveProgress);
         OnResortValueChanged?.Invoke(CurrentResortValue);
 
         BuildingStateRecord after = database.GetBuildingState(playerId, buildingKey);
@@ -502,9 +552,9 @@ public class GuestWaveController : MonoBehaviour
     private WaveDefinition ResolveNextWaveDefinition()
     {
         if (database == null || !string.IsNullOrEmpty(SaveLoadError)) return null;
+        if (NextAvailableWaveNumber == 0) return null;
         if (balanceConfig == null) return waveDefinition;
-        if (database == null) return null;
-        int nextWaveNumber = database.GetNextWaveNumber(playerId);
+        int nextWaveNumber = NextAvailableWaveNumber;
         WaveDefinition configured = balanceConfig.GetWaveDefinition(nextWaveNumber);
         if (configured == null && waveDefinition != null && waveDefinition.WaveNumber == nextWaveNumber)
             configured = waveDefinition;
