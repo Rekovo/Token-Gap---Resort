@@ -37,7 +37,15 @@ public sealed class GuestMovement : MonoBehaviour
 
     public event Action ReturnedToEntrance;
     public event Action StartedWalking;
+    /// <summary>A completed service has become visible on this guest's next walk.</summary>
+    public event Action<GuestMovement> ServiceReactionOpportunity;
     public bool IsAtEntrance { get; private set; }
+    public bool IsVisuallyPresent => visible && isActiveAndEnabled && !IsAtEntrance;
+    public bool HasUnservedVisit => currentVisit != null && !currentVisit.IsServed && !isReturning;
+    public ResortNeed CurrentVisitNeed => currentVisit != null ? currentVisit.Need : default;
+    public int CurrentVisitUnitIndex => currentVisit != null ? currentVisit.UnitIndex : -1;
+    public float CurrentVisitAssignedAt { get; private set; }
+    public float LastServiceReactionAt { get; private set; }
 
     private readonly Queue<Visit> queuedVisits = new Queue<Visit>();
     private readonly int[] servedUnits = new int[Enum.GetValues(typeof(ResortNeed)).Length];
@@ -59,6 +67,7 @@ public sealed class GuestMovement : MonoBehaviour
     private bool waitingForService;
     private bool isReturning;
     private bool hasStartedWalking;
+    private bool completedServiceAwaitingVisibility;
 
     // Animation variables (SCRUM-81)
     private Animator animator;
@@ -94,6 +103,9 @@ public sealed class GuestMovement : MonoBehaviour
         isReturning = guest.returning;
         IsAtEntrance = guest.returned;
         waitingForService = guest.waiting;
+        CurrentVisitAssignedAt = waveController != null ? waveController.Elapsed : 0f;
+        completedServiceAwaitingVisibility = false;
+        LastServiceReactionAt = float.NegativeInfinity;
         currentVisit = guest.hasVisit ? guest.visit : null;
         foreach (Visit visit in guest.queued) queuedVisits.Enqueue(visit);
         isMoving = isReturning || (currentVisit != null && !waitingForService);
@@ -162,6 +174,9 @@ public sealed class GuestMovement : MonoBehaviour
         isReturning = false;
         IsAtEntrance = false;
         hasStartedWalking = false;
+        completedServiceAwaitingVisibility = false;
+        LastServiceReactionAt = float.NegativeInfinity;
+        CurrentVisitAssignedAt = 0f;
         
         UpdateAnimationState(false);
     }
@@ -195,6 +210,13 @@ public sealed class GuestMovement : MonoBehaviour
         if (IsAtEntrance || isReturning)
             return;
 
+        // Wave completion can be published before the final need-progress notification.
+        // A guest with an assigned visit can celebrate the completed stay on the return walk.
+        if (hasStartedWalking)
+        {
+            completedServiceAwaitingVisibility = true;
+            LastServiceReactionAt = Time.unscaledTime;
+        }
         queuedVisits.Clear();
         currentVisit = null;
         isMoving = false;
@@ -339,7 +361,19 @@ public sealed class GuestMovement : MonoBehaviour
     {
         servedUnits[(int)need] = served;
         if (currentVisit != null && currentVisit.Need == need && currentVisit.UnitIndex < served)
+        {
+            if (!currentVisit.IsServed)
+            {
+                completedServiceAwaitingVisibility = true;
+                LastServiceReactionAt = Time.unscaledTime;
+            }
             currentVisit.IsServed = true;
+            if (visible && completedServiceAwaitingVisibility)
+            {
+                completedServiceAwaitingVisibility = false;
+                ServiceReactionOpportunity?.Invoke(this);
+            }
+        }
         foreach (Visit visit in queuedVisits)
             if (visit.Need == need && visit.UnitIndex < served)
                 visit.IsServed = true;
@@ -350,6 +384,7 @@ public sealed class GuestMovement : MonoBehaviour
     private void StartVisit(Visit visit)
     {
         currentVisit = visit;
+        CurrentVisitAssignedAt = waveController != null ? waveController.Elapsed : 0f;
         waitingForService = false;
         isMoving = true;
         SetDestination(visit.Destination);
@@ -395,8 +430,13 @@ public sealed class GuestMovement : MonoBehaviour
     {
         visible = show;
         if (body != null) body.enabled = show;
-        if (guestRenderers == null) return;
-        foreach (Renderer renderer in guestRenderers) renderer.enabled = show;
+        if (guestRenderers != null)
+            foreach (Renderer renderer in guestRenderers) renderer.enabled = show;
+        if (show && completedServiceAwaitingVisibility)
+        {
+            completedServiceAwaitingVisibility = false;
+            ServiceReactionOpportunity?.Invoke(this);
+        }
     }
 
     private void UpdateAnimationState(bool isWalking)

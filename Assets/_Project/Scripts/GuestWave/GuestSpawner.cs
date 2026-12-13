@@ -34,9 +34,11 @@ public sealed class GuestSpawner : MonoBehaviour
     private float spawnCountdown;
     private float spawnInterval;
     private bool returningGuests;
+    private GuestThoughtBubbles thoughtBubbles;
 
     private void OnEnable()
     {
+        thoughtBubbles = GetComponent<GuestThoughtBubbles>();
         if (waveController == null)
             waveController = FindAnyObjectByType<GuestWaveController>();
 
@@ -185,6 +187,7 @@ public sealed class GuestSpawner : MonoBehaviour
         movement.ReturnedToEntrance += HandleGuestReturned;
         spawnedGuests.Add(movement);
         guestsByIndex[guestIndex] = movement;
+        thoughtBubbles?.RegisterGuest(movement);
     }
 
     private void HandleNeedArrived(ResortNeed need, int unitIndex)
@@ -276,6 +279,7 @@ public sealed class GuestSpawner : MonoBehaviour
     private void HandleWaveCompleted()
     {
         returningGuests = true;
+        thoughtBubbles?.HideAll();
         foreach (GuestMovement guest in spawnedGuests)
             if (guest != null)
                 guest.ReturnToEntrance();
@@ -293,6 +297,7 @@ public sealed class GuestSpawner : MonoBehaviour
 
     private void ClearSpawnedGuests()
     {
+        thoughtBubbles?.ClearGuests();
         foreach (GuestMovement guest in spawnedGuests)
             if (guest != null)
                 Destroy(guest.gameObject);
