@@ -4,7 +4,8 @@ using UnityEngine;
 
 public sealed class GuestMovement : MonoBehaviour
 {
-    private sealed class Visit
+    [Serializable]
+    internal sealed class Visit
     {
         public ResortNeed Need;
         public int UnitIndex;
@@ -43,13 +44,51 @@ public sealed class GuestMovement : MonoBehaviour
     private Animator animator;
     private static readonly int IsWalkingHash = Animator.StringToHash("IsWalking");
 
-    private void Awake()
+    [Serializable]
+    internal sealed class SavedGuest
+    {
+        public Vector3 position;
+        public Quaternion rotation;
+        public int variant;
+        public bool walkingStarted, returning, returned, waiting, hasVisit;
+        public Visit visit;
+        public Visit[] queued;
+    }
+
+    private int variant;
+
+    internal SavedGuest Capture() => new SavedGuest
+    {
+        position = transform.position, rotation = transform.rotation, variant = variant,
+        walkingStarted = hasStartedWalking, returning = isReturning, returned = IsAtEntrance,
+        waiting = waitingForService, hasVisit = currentVisit != null, visit = currentVisit,
+        queued = queuedVisits.ToArray()
+    };
+
+    internal void Restore(SavedGuest guest)
+    {
+        transform.SetPositionAndRotation(guest.position, guest.rotation);
+        hasStartedWalking = guest.walkingStarted;
+        isReturning = guest.returning;
+        IsAtEntrance = guest.returned;
+        waitingForService = guest.waiting;
+        currentVisit = guest.hasVisit ? guest.visit : null;
+        foreach (Visit visit in guest.queued) queuedVisits.Enqueue(visit);
+        isMoving = isReturning || (currentVisit != null && !waitingForService);
+        destination = currentVisit?.Destination ?? entrancePosition;
+        destination.y = groundY;
+        SetVisualVisible(isMoving);
+        UpdateAnimationState(isMoving);
+    }
+
+    private void CreateVisual(int savedVariant)
     {
         if (visualPrefabs == null || visualPrefabs.Length == 0)
             return;
 
-        // Randomly select a guest variant from the array
-        Transform selectedPrefab = visualPrefabs[UnityEngine.Random.Range(0, visualPrefabs.Length)];
+        variant = savedVariant >= 0 && savedVariant < visualPrefabs.Length
+            ? savedVariant : UnityEngine.Random.Range(0, visualPrefabs.Length);
+        Transform selectedPrefab = visualPrefabs[variant];
         
         Transform visual = Instantiate(selectedPrefab, transform, false);
         visual.name = "GuestVisual";
@@ -69,11 +108,12 @@ public sealed class GuestMovement : MonoBehaviour
         SetVisualVisible(false);
     }
 
-    public void BeginWave(Vector3 returnPosition, GuestWaveController controller)
+    public void BeginWave(Vector3 returnPosition, GuestWaveController controller, int savedVariant = -1)
     {
         if (controller == null)
             throw new ArgumentNullException(nameof(controller));
 
+        CreateVisual(savedVariant);
         queuedVisits.Clear();
         Array.Clear(servedUnits, 0, servedUnits.Length);
         currentVisit = null;

@@ -115,7 +115,8 @@ public sealed class WaveCompletionResult
 /// <summary>Processes wave demand independently for each service building.</summary>
 public sealed class WaveSimulation
 {
-    private sealed class ServicePlace
+    [Serializable]
+    internal sealed class ServicePlace
     {
         public bool Occupied;
         // Remaining base-efficiency service work. Keeping work, rather than a
@@ -123,7 +124,8 @@ public sealed class WaveSimulation
         public float RemainingWork;
     }
 
-    private sealed class NeedState
+    [Serializable]
+    internal sealed class NeedState
     {
         public ResortNeed Need;
         public int Total;
@@ -140,9 +142,17 @@ public sealed class WaveSimulation
         public float BoostRemaining;
         public bool BoostUsed;
         public int Trend;
-        public readonly Queue<float> Queue = new Queue<float>();
-        public readonly List<ServicePlace> ServicePlaces = new List<ServicePlace>();
-        public readonly List<float> WaitingTimeHistory = new List<float>();
+        [NonSerialized] public Queue<float> Queue = new Queue<float>();
+        public float[] WaitingSince;
+        public List<ServicePlace> ServicePlaces = new List<ServicePlace>();
+        public List<float> WaitingTimeHistory = new List<float>();
+
+        public NeedState ForSave()
+        {
+            var copy = (NeedState)MemberwiseClone();
+            copy.WaitingSince = Queue.ToArray();
+            return copy;
+        }
         public float SatisfactionTotal;
         public float SatisfactionWeight;
         public int ScoredUnits;
@@ -211,6 +221,64 @@ public sealed class WaveSimulation
     public int InServiceCount(ResortNeed need) => FindNeed(need)?.InService ?? 0;
     public int OutstandingCount(ResortNeed need) => FindNeed(need)?.Outstanding ?? 0;
     public int FilledCount(ResortNeed need) => FindNeed(need)?.Served ?? 0;
+
+    internal NeedState[] CaptureNeeds() => needs.ConvertAll(state => state.ForSave()).ToArray();
+
+    internal void Restore(WaveCheckpoint wave, WaveDefinition definition, ISet<ResortNeed> unlocked)
+    {
+        time = wave.elapsed;
+        arrivalClosed = wave.arrivalsClosed;
+        if (!(time >= 0f && time < 86400f) || arrivalClosed != (time >= config.NeedArrivalWindow)
+            || wave.services.Length != unlocked.Count || unlocked.Count == 0)
+            throw new ArgumentException("Invalid wave timer or service count.");
+
+        bool hasRush = false;
+        foreach (NeedState state in wave.services)
+        {
+            int units = Array.Find(definition.Demands, demand => demand.need == state.Need).units;
+            state.Queue = new Queue<float>(state.WaitingSince);
+            if (!unlocked.Contains(state.Need) || FindNeed(state.Need) != null || state.BaseTotal != units
+                || state.BaseArrived < 0 || state.BaseArrived > units || state.RushTotal < 0
+                || state.RushArrived < 0 || state.RushArrived > state.RushTotal
+                || state.Total != units + state.RushTotal || state.Arrived != state.BaseArrived + state.RushArrived
+                || state.Served < 0 || state.Served + state.Outstanding != state.Arrived
+                || state.ScoredUnits != state.Served + state.InService || state.WaitingTimeHistory.Count != state.ScoredUnits
+                || state.Capacity != state.ServicePlaces.Count || state.Capacity <= 0
+                || !(state.BoostRemaining >= 0 && state.BoostRemaining <= config.EnergyBoostDuration)
+                || (state.BoostRemaining > 0 && !state.BoostUsed)
+                || !Enum.IsDefined(typeof(WaveNeedStatus), state.Status))
+                throw new ArgumentException("Invalid saved service counters.");
+            foreach (float arrival in state.Queue)
+                if (!(arrival >= 0 && arrival <= time + 0.0001f)) throw new ArgumentException("Invalid queued arrival.");
+            foreach (ServicePlace place in state.ServicePlaces)
+                if (place.Occupied ? !(place.RemainingWork > 0 && place.RemainingWork <= config.ServiceTime)
+                    : place.RemainingWork != 0) throw new ArgumentException("Invalid saved service work.");
+            if (state.RushTotal > 0)
+            {
+                if (hasRush || wave.number != 2 || state.RushTotal != definition.SuddenRushUnits
+                    || state.RushStart != definition.SuddenRushStartSeconds || state.RushDuration != definition.SuddenRushDurationSeconds)
+                    throw new ArgumentException("Incompatible rush schedule.");
+                hasRush = true;
+            }
+            needs.Add(state);
+        }
+        if ((hasRush && !wave.rushScheduled) || wave.finished != (arrivalClosed && AllNeedsDrained()))
+            throw new ArgumentException("Inconsistent wave phase.");
+        started = IsActive = true;
+        // Rebuild final results before connecting gameplay listeners. No arrivals or rewards are replayed.
+        if (wave.finished) Complete();
+    }
+
+    internal void PublishRestoredState()
+    {
+        ArrivalProgressChanged?.Invoke(Mathf.Clamp01(time / config.NeedArrivalWindow));
+        foreach (NeedState state in needs)
+        {
+            Notify(state);
+            NeedStatusChanged?.Invoke(state.Need, state.Status, state.Waiting);
+        }
+        PublishPerformanceState();
+    }
 
     /// <summary>Read-only once-per-wave boost use for presentation after the timer expires.</summary>
     public bool HasUsedBoost(ResortNeed need) => FindNeed(need)?.BoostUsed ?? false;

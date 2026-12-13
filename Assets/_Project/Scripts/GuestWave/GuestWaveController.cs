@@ -44,6 +44,8 @@ public class GuestWaveController : MonoBehaviour
     public event Action<ResortNeed, WaveNeedStatus, int> OnNeedStatusChanged;
     public event Action<ServicePerformance> OnServicePerformanceChanged;
     public event Action<ResortNeed> OnSuddenRush;
+    internal event Action<ResortNeed> OnRushNoticeRestored;
+    internal bool RushDismissed { get; set; }
     public event Action<BuildingUpgradeInfo> OnBuildingUpgraded;
     public event Action<string> OnBuildingPurchased;
     public string PlayerId => playerId;
@@ -125,6 +127,11 @@ public class GuestWaveController : MonoBehaviour
     private int finalRating;
     private int finalCoins;
     private float nextDrainDiagnosticTime;
+    private GuestSpawner spawner;
+    private string pendingCheckpoint;
+    private float nextCheckpointTime;
+    private bool suspended;
+    private bool skipResumeFrame;
 
     private void Awake()
     {
@@ -136,6 +143,8 @@ public class GuestWaveController : MonoBehaviour
             CurrentState = GuestWaveState.Completed;
         WaveDefinition next = ResolveNextWaveDefinition();
         TotalGuests = next != null ? next.VisualGuestCount : 0;
+        if (next != null && CurrentState == GuestWaveState.Ready)
+            pendingCheckpoint = database.ReadWaveCheckpoint(playerId, next.WaveNumber);
         }
         catch (Exception exception)
         {
@@ -148,6 +157,19 @@ public class GuestWaveController : MonoBehaviour
 
     private void Update()
     {
+        // All scene Start methods (including HUD subscriptions) have now run.
+        if (pendingCheckpoint != null)
+        {
+            string payload = pendingCheckpoint;
+            pendingCheckpoint = null;
+            RestoreCheckpoint(payload);
+            return;
+        }
+        if (suspended || skipResumeFrame)
+        {
+            skipResumeFrame = false;
+            return;
+        }
         if ((CurrentState == GuestWaveState.Active || CurrentState == GuestWaveState.Resolving) && simulation != null)
         {
             ScheduleSuddenRushIfDue(Time.deltaTime);
@@ -175,7 +197,7 @@ public class GuestWaveController : MonoBehaviour
 
     public void StartWave(int guestCount)
     {
-        if (database == null || !string.IsNullOrEmpty(SaveLoadError)) return;
+        if (database == null || pendingCheckpoint != null || !string.IsNullOrEmpty(SaveLoadError)) return;
         if (CurrentState != GuestWaveState.Ready || guestCount <= 0 || NextAvailableWaveNumber == 0) return;
         activeWaveDefinition = ResolveNextWaveDefinition();
         if (balanceConfig == null || activeWaveDefinition == null)
@@ -190,20 +212,8 @@ public class GuestWaveController : MonoBehaviour
         returnWaitTimer = 0f;
 
         simulation = new WaveSimulation(balanceConfig);
-        simulation.NeedProgressChanged += (need, served, total) => OnNeedProgressChanged?.Invoke(need, served, total);
-        simulation.NeedStateChanged += snapshot => OnNeedStateChanged?.Invoke(snapshot);
-        simulation.NeedArrived += (need, unitIndex) => OnNeedArrived?.Invoke(need, unitIndex);
-        simulation.NeedStatusChanged += (need, status, queue) => OnNeedStatusChanged?.Invoke(need, status, queue);
-        simulation.ArrivalProgressChanged += progress => OnArrivalProgressChanged?.Invoke(progress);
-        simulation.PerformanceChanged += performance => OnServicePerformanceChanged?.Invoke(performance);
-        simulation.Completed += HandleSimulationCompleted;
-        activeWaveNeeds.Clear();
-        suddenRushScheduled = false;
-        if (activeWaveDefinition.Demands != null)
-        {
-            foreach (NeedDemand demand in activeWaveDefinition.Demands)
-                if (demand.units > 0 && IsNeedUnlocked(demand.need)) activeWaveNeeds.Add(demand.need);
-        }
+        ConnectSimulation();
+        CollectActiveNeeds(activeWaveDefinition);
         simulation.Start(activeWaveDefinition, activeWaveNeeds);
 
         foreach (ResortNeed need in activeWaveNeeds) RefreshBuildingPerformance(need);
@@ -212,10 +222,31 @@ public class GuestWaveController : MonoBehaviour
         GuestsArrived = 0;
         GuestsLeft = 0;
         simulationFinished = false;
+        suddenRushScheduled = false;
+        RushDismissed = false;
         nextDrainDiagnosticTime = balanceConfig.WaveTimer;
         ChangeState(GuestWaveState.Active);
         OnWaveStarted?.Invoke(TotalGuests);
         OnGuestCountChanged?.Invoke(GuestsArrived, TotalGuests);
+        SaveCheckpoint();
+    }
+
+    private void ConnectSimulation()
+    {
+        simulation.NeedProgressChanged += (need, served, total) => OnNeedProgressChanged?.Invoke(need, served, total);
+        simulation.NeedStateChanged += snapshot => OnNeedStateChanged?.Invoke(snapshot);
+        simulation.NeedArrived += (need, unitIndex) => OnNeedArrived?.Invoke(need, unitIndex);
+        simulation.NeedStatusChanged += (need, status, queue) => OnNeedStatusChanged?.Invoke(need, status, queue);
+        simulation.ArrivalProgressChanged += progress => OnArrivalProgressChanged?.Invoke(progress);
+        simulation.PerformanceChanged += performance => OnServicePerformanceChanged?.Invoke(performance);
+        simulation.Completed += HandleSimulationCompleted;
+    }
+
+    private void CollectActiveNeeds(WaveDefinition definition)
+    {
+        activeWaveNeeds.Clear();
+        foreach (NeedDemand demand in definition.Demands)
+            if (demand.units > 0 && IsNeedUnlocked(demand.need)) activeWaveNeeds.Add(demand.need);
     }
 
     public void SetBuilding(ResortNeed need, int level, bool staffed)
@@ -311,7 +342,20 @@ public class GuestWaveController : MonoBehaviour
             || database == null || simulation == null || balanceConfig == null) return false;
         int energy = database.GetCurrencyAmount(playerId, "ENERGY");
         if (!simulation.CanBoost(need, energy)) return false;
-        if (!database.TrySpendCurrency(playerId, "ENERGY", balanceConfig.EnergyCostPerBoost, "WAVE_ENERGY_BOOST")) return false;
+        // Persist the proposed boost with the debit, then publish its effects only after commit.
+        try
+        {
+            var checkpoint = CaptureCheckpoint();
+            var service = Array.Find(checkpoint.services, item => item.Need == need);
+            service.BoostUsed = true;
+            service.BoostRemaining = EnergyBoostDuration;
+            if (!database.TrySpendForBoost(playerId, EnergyBoostCost, checkpoint)) return false;
+        }
+        catch (Exception error)
+        {
+            Debug.LogWarning("Energy boost could not be saved. " + error.Message, this);
+            return false;
+        }
         bool boosted = simulation.TryBoost(need, energy);
         OnCurrencyChanged?.Invoke();
         return boosted;
@@ -342,11 +386,16 @@ public class GuestWaveController : MonoBehaviour
         returnWaitTimer = 0f;
         if (CurrentState == GuestWaveState.Active)
             ChangeState(GuestWaveState.Resolving);
+        StoreScore(satisfaction, rating, coins);
+        OnWaveCompleted?.Invoke();
+        if (GuestsLeft >= TotalGuests) FinalizeWave();
+    }
+
+    private void StoreScore(float satisfaction, int rating, int coins)
+    {
         finalSatisfaction = satisfaction;
         finalRating = rating;
         finalCoins = coins;
-        OnWaveCompleted?.Invoke();
-        if (GuestsLeft >= TotalGuests) FinalizeWave();
     }
 
     private void FinalizeWave()
@@ -606,7 +655,9 @@ public class GuestWaveController : MonoBehaviour
 
     public void PauseWave()
     {
-        if (CurrentState == GuestWaveState.Active || CurrentState == GuestWaveState.Resolving) ChangeState(GuestWaveState.Paused);
+        if (CurrentState != GuestWaveState.Active && CurrentState != GuestWaveState.Resolving) return;
+        ChangeState(GuestWaveState.Paused);
+        SaveCheckpoint();
     }
 
     public void ResumeWave()
@@ -621,8 +672,110 @@ public class GuestWaveController : MonoBehaviour
 
     private void OnApplicationPause(bool paused)
     {
-        if (paused) PauseWave();
-        else ResumeWave();
+        if (paused)
+        {
+            suspended = true;
+            PauseWave();
+        }
+        else if (suspended)
+        {
+            suspended = false;
+            skipResumeFrame = true;
+            ResumeWave();
+        }
+    }
+
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) SaveCheckpoint();
+    }
+
+    private void OnApplicationQuit() => SaveCheckpoint();
+
+    private void LateUpdate()
+    {
+        if (CurrentState != GuestWaveState.Paused && Time.unscaledTime >= nextCheckpointTime)
+            SaveCheckpoint();
+    }
+
+    private WaveCheckpoint CaptureCheckpoint()
+    {
+        if (spawner == null) spawner = FindAnyObjectByType<GuestSpawner>();
+        return new WaveCheckpoint
+        {
+            version = WaveCheckpoint.CurrentVersion, number = activeWaveDefinition.WaveNumber,
+            token = activeWaveCompletionToken, startedAt = activeWaveStartedAtUnixSeconds,
+            state = CurrentState, finished = simulationFinished, returnWait = returnWaitTimer,
+            elapsed = Elapsed, arrivalsClosed = AreNeedArrivalsClosed, arrivalWindow = NeedArrivalWindow,
+            serviceTime = balanceConfig.ServiceTime, rushScheduled = suddenRushScheduled, rushDismissed = RushDismissed,
+            totalGuests = TotalGuests, arrived = GuestsArrived, left = GuestsLeft,
+            services = simulation.CaptureNeeds(), group = spawner.Capture()
+        };
+    }
+
+    private void SaveCheckpoint()
+    {
+        if (simulation == null || CurrentState == GuestWaveState.Completed || database == null) return;
+        nextCheckpointTime = Time.unscaledTime + 2f;
+        try
+        {
+            database.SaveWaveCheckpoint(playerId, CaptureCheckpoint());
+        }
+        catch (Exception error)
+        {
+            Debug.LogWarning("Wave checkpoint failed. Keeping the last successful save. " + error, this);
+        }
+    }
+
+    private void RestoreCheckpoint(string payload)
+    {
+        WaveDefinition definition = ResolveNextWaveDefinition();
+        WaveCheckpoint wave;
+        var restored = new WaveSimulation(balanceConfig);
+        try
+        {
+            wave = WaveCheckpoint.Read(payload, definition, balanceConfig);
+            CollectActiveNeeds(definition);
+            restored.Completed += StoreScore;
+            restored.Restore(wave, definition, activeWaveNeeds);
+            restored.Completed -= StoreScore;
+            foreach (var service in wave.services)
+            {
+                var building = database.GetBuildingState(playerId, BuildingKeyFor(service.Need));
+                if (service.Capacity != balanceConfig.CapacityForLevel(building.level))
+                    throw new ArgumentException("Building capacity changed.");
+                service.Staffed = building.workers_assigned > 0;
+            }
+            spawner = FindAnyObjectByType<GuestSpawner>();
+            if (spawner == null) throw new InvalidOperationException("Missing guest spawner.");
+        }
+        catch (Exception error)
+        {
+            Debug.LogWarning("Cannot resume this checkpoint. The wave can be restarted. " + error.Message, this);
+            return;
+        }
+
+        simulation = restored;
+        ConnectSimulation();
+        activeWaveDefinition = definition;
+        activeWaveCompletionToken = wave.token;
+        activeWaveStartedAtUnixSeconds = wave.startedAt;
+        TotalGuests = wave.totalGuests;
+        GuestsArrived = wave.arrived;
+        GuestsLeft = wave.left;
+        suddenRushScheduled = wave.rushScheduled;
+        RushDismissed = wave.rushDismissed;
+        returnWaitTimer = wave.returnWait;
+        simulationFinished = wave.finished;
+        nextDrainDiagnosticTime = WaveDuration;
+        ChangeState(suspended ? GuestWaveState.Paused : wave.finished ? GuestWaveState.Resolving : GuestWaveState.Active);
+        OnWaveStarted?.Invoke(TotalGuests);
+        spawner.Restore(wave);
+        OnGuestCountChanged?.Invoke(GuestsArrived, TotalGuests);
+        simulation.PublishRestoredState();
+        if (!RushDismissed && !wave.finished)
+            foreach (var service in wave.services)
+                if (simulation.IsRushQueueActive(service.Need)) OnRushNoticeRestored?.Invoke(service.Need);
     }
 
     private void OnDestroy()

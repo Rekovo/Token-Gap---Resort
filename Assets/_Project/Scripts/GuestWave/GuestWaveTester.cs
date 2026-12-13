@@ -300,7 +300,17 @@ public class GuestWaveTester : MonoBehaviour
     {
         bool testing = ResortProgressionTester.IsTesting;
         bool betweenWaves = controller.CurrentState == GuestWaveState.Ready || controller.CurrentState == GuestWaveState.Completed;
-        GUILayout.Label(testing ? "Test save active" : "Regular save active · choose a test below to experiment");
+        bool resumeTest = ResortProgressionTester.IsResumeTest;
+        GUILayout.Label(resumeTest ? "Wave resume test active · persists across Play Mode sessions"
+            : testing ? "Temporary test save active" : "Regular save active");
+        using (new UnityEditor.EditorGUI.DisabledScope(testActionPending || (!testing && !betweenWaves)))
+        {
+            if (GUILayout.Button(resumeTest ? "Reset wave resume test to Wave 1" : "Start fresh resort for wave resume testing"))
+                QueueTestAction(ProgressionTestAction.StartFreshResort);
+        }
+        GUILayout.Label(resumeTest
+            ? "Stop and restart Play Mode during a wave to resume it. Return to regular save to end the test."
+            : "The fresh resort reopens on Play. Your regular save is kept separately.");
         GUILayout.Label("Starting wave for a fresh test · 15,000 Coins");
         testWave = GUILayout.SelectionGrid(testWave - 1, TestWaves, TestWaves.Length) + 1;
         using (new UnityEditor.EditorGUI.DisabledScope(testActionPending || (!testing && !betweenWaves)))

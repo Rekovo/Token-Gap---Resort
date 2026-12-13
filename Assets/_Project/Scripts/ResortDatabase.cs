@@ -37,10 +37,10 @@ public class ResortDatabase : IDisposable
     }
 
 #if UNITY_EDITOR
-    internal static void CreateFundedTestSave(string path, string playerId, int nextWave)
+    internal static void CreateTestSave(string path, string playerId, int nextWave = 1, int startingCoins = 100)
     {
         using var fresh = new ResortDatabase(":memory:");
-        fresh.CreateNewPlayer(playerId, startingCoins: 15000);
+        fresh.CreateNewPlayer(playerId, startingCoins);
         fresh.db.Execute("UPDATE PLAYER SET highest_wave_completed = ? WHERE player_id = ?", nextWave - 1, playerId);
         fresh.db.Backup(path);
     }
@@ -340,10 +340,43 @@ public class ResortDatabase : IDisposable
         );
     }
 
-    public bool TrySpendCurrency(string playerId, string currencyCode, int amount, string reason, long? waveRunId = null)
+    internal string ReadWaveCheckpoint(string playerId, int waveNumber) =>
+        db.ExecuteScalar<string>(@"SELECT sim_state_json FROM WAVE_RUN
+            WHERE player_id = ? AND wave_number = ? AND status <> 'COMPLETE' AND progression_reward = 0",
+            playerId, waveNumber);
+
+    internal void SaveWaveCheckpoint(string playerId, WaveCheckpoint wave)
+    {
+        string json = JsonUtility.ToJson(wave);
+        string payload = Hash128.Compute(json).ToString() + json;
+        int written = db.Execute(@"INSERT INTO WAVE_RUN
+            (player_id, wave_number, status, arrival_elapsed_s, arrival_closed, started_at, completion_token, sim_state_json)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ? FROM PLAYER WHERE player_id = ? AND highest_wave_completed = ?
+            ON CONFLICT(player_id) WHERE status <> 'COMPLETE' DO UPDATE SET
+                wave_number = excluded.wave_number, status = excluded.status,
+                arrival_elapsed_s = excluded.arrival_elapsed_s, arrival_closed = excluded.arrival_closed,
+                started_at = excluded.started_at, completion_token = excluded.completion_token,
+                sim_state_json = excluded.sim_state_json",
+            playerId, wave.number, wave.state == GuestWaveState.Paused ? "PAUSED" : "ACTIVE",
+            wave.elapsed, wave.arrivalsClosed, wave.startedAt, wave.token, payload, playerId, wave.number - 1);
+        if (written != 1) throw new InvalidOperationException("Wave is no longer current.");
+    }
+
+    public bool TrySpendCurrency(string playerId, string currencyCode, int amount, string reason, long? waveRunId = null) =>
+        TrySpendCurrency(playerId, currencyCode, amount, reason, waveRunId, null);
+
+    internal bool TrySpendForBoost(string playerId, int amount, WaveCheckpoint checkpoint) =>
+        TrySpendCurrency(playerId, "ENERGY", amount, "WAVE_ENERGY_BOOST", null, checkpoint);
+
+    private bool TrySpendCurrency(string playerId, string currencyCode, int amount, string reason, long? waveRunId,
+        WaveCheckpoint checkpoint)
     {
         if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
-        if (amount == 0) return true;
+        if (amount == 0)
+        {
+            if (checkpoint != null) SaveWaveCheckpoint(playerId, checkpoint);
+            return true;
+        }
         bool spent = false;
         db.RunInTransaction(() =>
         {
@@ -352,6 +385,7 @@ public class ResortDatabase : IDisposable
             if (changed == 0) return;
             db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, wave_run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 playerId, currencyCode, -amount, reason, waveRunId, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if (checkpoint != null) SaveWaveCheckpoint(playerId, checkpoint);
             spent = true;
         });
         return spent;
@@ -386,6 +420,9 @@ public class ResortDatabase : IDisposable
                 WHERE completion_token = ? AND player_id = ? AND wave_number = ? AND status = 'COMPLETE'",
                 result.CompletionToken, playerId, result.WaveNumber);
             if (existing != 0) return;
+            // Removing the checkpoint and recording rewards share the same rollback boundary.
+            db.Execute(@"DELETE FROM WAVE_RUN WHERE player_id = ? AND wave_number = ?
+                AND completion_token = ? AND status <> 'COMPLETE'", playerId, result.WaveNumber, result.CompletionToken);
             if (db.ExecuteScalar<int>("SELECT COUNT(*) FROM WAVE_RUN WHERE completion_token = ?", result.CompletionToken) != 0)
                 throw new InvalidOperationException("Completion token belongs to another wave.");
 

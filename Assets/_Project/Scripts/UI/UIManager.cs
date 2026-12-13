@@ -113,6 +113,7 @@ public class UIManager : MonoBehaviour
             waveController.OnWaveStarted += ClearBottleneckNotices;
             waveController.OnNeedStatusChanged += HandleNeedStatusChanged;
             waveController.OnSuddenRush += rushNotice.Show;
+            waveController.OnRushNoticeRestored += rushNotice.Show;
             waveController.OnServicePerformanceChanged += rushNotice.HandlePerformanceChanged;
             waveController.OnBuildingUpgraded += HandleSuggestedUpgradePurchased;
             waveController.OnBuildingPurchased += HandleAutomaticAreaPurchased;
@@ -218,6 +219,7 @@ public class UIManager : MonoBehaviour
             waveController.OnWaveStarted -= ClearBottleneckNotices;
             waveController.OnNeedStatusChanged -= HandleNeedStatusChanged;
             waveController.OnSuddenRush -= rushNotice.Show;
+            waveController.OnRushNoticeRestored -= rushNotice.Show;
             waveController.OnServicePerformanceChanged -= rushNotice.HandlePerformanceChanged;
             waveController.OnBuildingUpgraded -= HandleSuggestedUpgradePurchased;
             waveController.OnBuildingPurchased -= HandleAutomaticAreaPurchased;
