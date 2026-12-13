@@ -19,6 +19,7 @@ public class BuildingSlot : MonoBehaviour
     public Transform WorkerAnchor => workerAnchor;
     public BuildingStateRecord PersistedState { get; private set; }
     public string BuildingKey => buildingKey;
+    internal Vector3 GuestSiteCenter => modelRenderer != null ? modelRenderer.bounds.center : transform.position;
     public bool IsUnlocked => PersistedState != null && PersistedState.is_unlocked == 1;
     public bool HasWorker => PersistedState != null && PersistedState.workers_assigned > 0;
     public int Level => PersistedState != null ? PersistedState.level : 0;
