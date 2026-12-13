@@ -3,158 +3,155 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>One fixed-position, aggregated service need row.</summary>
 public sealed class WaveNeedRowUI : MonoBehaviour
 {
+    internal static readonly Color Ink = new Color32(32, 63, 58, 255);
+    internal static readonly Color Muted = new Color32(76, 101, 90, 255);
+
     private ResortNeed need;
-    private TMP_Text countText;
-    private TMP_Text statusText;
-    private TMP_Text queueDetailText;
-    private TMP_Text serviceDetailText;
-    private Image progressFill;
+    private Color accent;
     private Image background;
     private Button button;
-    private Action<ResortNeed> selected;
-    private int completed;
-    private int total;
-    private WaveNeedStatus status;
+    private TMP_Text count;
+    private TMP_Text status;
+    private TMP_Text queue;
+    private TMP_Text service;
+    private TMP_Text manage;
+    private Image track;
+    private Image fill;
 
     public void Initialize(ResortNeed serviceNeed, Texture icon, Action<ResortNeed> onSelected)
     {
         need = serviceNeed;
-        selected = onSelected;
-        Color accent = WaveNeedPresentation.ColorFor(need);
-        bool premium = need == ResortNeed.OceanView;
-
+        accent = WaveNeedPresentation.ColorFor(need);
         background = gameObject.AddComponent<Image>();
-        background.color = premium
-            ? new Color(0.26f, 0.22f, 0.30f, 0.94f)
-            : new Color(0.10f, 0.25f, 0.23f, 0.92f);
-
         button = gameObject.AddComponent<Button>();
-        button.transition = Selectable.Transition.None;
-        button.interactable = false; // SCRUM-84 supplies the navigation handler later.
-        button.onClick.AddListener(() => selected?.Invoke(need));
+        button.targetGraphic = background;
+        button.onClick.AddListener(() => onSelected(need));
 
-        Image accentLine = CreateImage("Accent", transform, new Vector2(-402f, 0f), new Vector2(5f, 55f), accent);
-        accentLine.raycastTarget = false;
+        Image badge = AddImage("NeedBadge", transform, accent);
+        badge.rectTransform.anchorMin = badge.rectTransform.anchorMax = new Vector2(0f, 1f);
+        badge.rectTransform.offsetMin = new Vector2(12f, -44f);
+        badge.rectTransform.offsetMax = new Vector2(46f, -10f);
 
-        GameObject iconObject = new GameObject("NeedIcon", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
-        RectTransform iconRect = (RectTransform)iconObject.transform;
-        iconRect.SetParent(transform, false);
-        Place(iconRect, new Vector2(-374f, 7f), new Vector2(33f, 33f));
-        RawImage iconImage = iconObject.GetComponent<RawImage>();
-        iconImage.texture = icon;
-        iconImage.color = accent;
-        iconImage.raycastTarget = false;
+        if (icon != null)
+        {
+            var iconObject = new GameObject("NeedIcon", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+            var graphic = iconObject.GetComponent<RawImage>();
+            graphic.transform.SetParent(badge.transform, false);
+            Place(graphic.rectTransform, Vector2.zero, new Vector2(22f, 22f));
+            graphic.texture = icon;
+            graphic.color = Ink;
+            graphic.raycastTarget = false;
+        }
 
-        TMP_Text nameText = CreateText("NeedName", transform, new Vector2(-249f, 16f),
-            new Vector2(204f, 34f), premium ? 25f : 24f, TextAlignmentOptions.MidlineLeft);
-        nameText.text = WaveNeedPresentation.NameFor(need);
-        nameText.color = premium ? accent : Color.white;
+        TMP_Text name = AddLabel("NeedName", 22f, TextAlignmentOptions.MidlineLeft, Ink, 56f, -200f, 6f, 31f);
+        name.fontStyle = FontStyles.Bold;
+        name.text = WaveNeedPresentation.NameFor(need);
 
-        countText = CreateText("Completion", transform, new Vector2(211f, 16f),
-            new Vector2(100f, 34f), 24f, TextAlignmentOptions.MidlineRight);
-        countText.color = Color.white;
+        count = AddLabel("Completion", 22f, TextAlignmentOptions.MidlineRight, Ink, 0f, -13f, 6f, 31f);
+        count.fontStyle = FontStyles.Bold;
+        count.rectTransform.anchorMin = Vector2.one;
+        count.rectTransform.offsetMin = new Vector2(-85f, -37f);
 
-        statusText = CreateText("ServiceStatus", transform, new Vector2(332f, 16f),
-            new Vector2(125f, 32f), 19f, TextAlignmentOptions.Center);
-        statusText.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Ok);
+        status = AddLabel("ServiceStatus", 14f, TextAlignmentOptions.MidlineRight, Muted, 0f, -94f, 8f, 28f);
+        status.rectTransform.anchorMin = Vector2.one;
+        status.rectTransform.offsetMin = new Vector2(-194f, -36f);
 
-        queueDetailText = CreateText("QueueAndProcessing", transform, new Vector2(0f, 16f),
-            new Vector2(240f, 27f), 17f, TextAlignmentOptions.Center);
-        queueDetailText.color = new Color(0.82f, 0.91f, 0.87f);
+        queue = AddLabel("QueueAndProcessing", 17f, TextAlignmentOptions.MidlineLeft, Muted, 56f, -14f, 35f, 24f);
+        service = AddLabel("StaffingAndCapacity", 15f, TextAlignmentOptions.MidlineLeft, Muted, 56f, -99f, 60f, 25f);
+        manage = AddLabel("Manage", 15f, TextAlignmentOptions.MidlineRight, Ink, 0f, -13f, 60f, 25f);
+        manage.rectTransform.anchorMin = Vector2.one;
+        manage.rectTransform.offsetMin = new Vector2(-95f, -85f);
+        manage.text = "Manage >";
+        manage.fontStyle = FontStyles.Bold;
 
-        serviceDetailText = CreateText("StaffingAndCapacity", transform, new Vector2(0f, -9f),
-            new Vector2(650f, 20f), 18f, TextAlignmentOptions.Center);
-        serviceDetailText.color = new Color(0.82f, 0.91f, 0.87f);
-
-        Image track = CreateImage("ProgressTrack", transform, new Vector2(-45f, -30f),
-            new Vector2(500f, 9f), new Color(0.04f, 0.13f, 0.13f, 0.95f));
-        track.raycastTarget = false;
-        GameObject fillObject = new GameObject("ProgressFill", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform fillRect = (RectTransform)fillObject.transform;
-        fillRect.SetParent(track.transform, false);
-        fillRect.anchorMin = Vector2.zero;
-        fillRect.anchorMax = new Vector2(0f, 1f);
-        fillRect.offsetMin = Vector2.zero;
-        fillRect.offsetMax = Vector2.zero;
-        progressFill = fillObject.GetComponent<Image>();
-        progressFill.color = accent;
-        progressFill.raycastTarget = false;
+        track = AddImage("ProgressTrack", transform, new Color32(221, 225, 214, 255));
+        fill = AddImage("ProgressFill", track.transform, accent);
+        SetExpanded(false, false);
     }
 
-    public void SetNavigationAvailable(bool available)
+    public void SetExpanded(bool expanded, bool managementAvailable)
     {
-        if (button != null) button.interactable = available;
+        queue.gameObject.SetActive(expanded);
+        service.gameObject.SetActive(expanded);
+        manage.gameObject.SetActive(expanded && managementAvailable);
+        button.interactable = !expanded || managementAvailable;
+        PlaceTop(track.rectTransform, 56f, -14f, expanded ? 92f : 45f, 6f);
     }
 
     public void SetSnapshot(WaveNeedSnapshot snapshot)
     {
-        completed = snapshot.Completed;
-        total = snapshot.Total;
-        status = snapshot.Status;
-        Render();
+        int total = Mathf.Max(0, snapshot.Total);
+        int completed = Mathf.Clamp(snapshot.Completed, 0, total);
+        count.SetText("{0} / {1}", (float)completed, total);
+        SetStatus(snapshot.Status);
+
+        RectTransform fillRect = fill.rectTransform;
+        fillRect.anchorMin = Vector2.zero;
+        fillRect.anchorMax = new Vector2(total > 0 ? (float)completed / total : 0f, 1f);
+        fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
     }
 
-    public void SetProgress(int served, int demandTotal)
+    private void SetStatus(WaveNeedStatus value)
     {
-        if (completed == served && total == demandTotal) return;
-        completed = served;
-        total = demandTotal;
-        Render();
-    }
-
-    public void SetStatus(WaveNeedStatus newStatus)
-    {
-        if (status == newStatus) return;
-        status = newStatus;
-        Render();
+        bool bottleneck = value == WaveNeedStatus.Bottleneck;
+        status.text = value == WaveNeedStatus.Ok ? string.Empty : WaveNeedPresentation.StatusLabel(value);
+        status.color = bottleneck ? new Color32(147, 63, 32, 255) : new Color32(28, 104, 79, 255);
+        fill.color = bottleneck ? new Color32(218, 120, 71, 255) : accent;
+        Color tint = bottleneck ? new Color32(255, 202, 166, 255) : accent;
+        background.color = Color.Lerp(Color.white, tint, 0.29f);
     }
 
     public void SetQueueFeedback(int waiting, int processing, int trendDirection)
     {
-        string arrow = WaveNeedPresentation.QueueArrow(trendDirection);
-        queueDetailText.text = (arrow.Length > 0 ? arrow + "  " : string.Empty)
-            + "WAIT " + Mathf.Max(0, waiting) + "  •  SERVING " + Mathf.Max(0, processing);
-        queueDetailText.color = trendDirection == 0 ? new Color(0.82f, 0.91f, 0.87f)
-            : WaveNeedPresentation.QueueTrendColor(trendDirection);
+        string trend = trendDirection switch { > 0 => "  •  Growing queue", < 0 => "  •  Queue easing", _ => string.Empty };
+        queue.text = $"{Mathf.Max(0, waiting)} waiting  •  {Mathf.Max(0, processing)} serving{trend}";
+        queue.color = trendDirection > 0 ? new Color32(147, 63, 32, 255) : Muted;
     }
 
-    public void SetServiceInfo(bool staffed, int places, bool boosted, WaveNeedSnapshot snapshot)
+    public void SetServiceInfo(bool staffed, int places, bool boosted)
     {
-        string diagnosis = WaveNeedPresentation.CapacityDiagnosis(staffed, places, snapshot);
-        serviceDetailText.text = (staffed ? "STAFFED" : "NO WORKER HERE")
-            + "  •  " + Mathf.Max(0, places) + " SEATS"
-            + (staffed && diagnosis.Length > 0 ? "  •  " + diagnosis : string.Empty)
-            + (boosted ? "  •  BOOSTED" : string.Empty);
-        serviceDetailText.color = diagnosis.Length > 0
-            ? WaveNeedPresentation.StatusColor(WaveNeedStatus.Bottleneck)
-            : new Color(0.82f, 0.91f, 0.87f);
+        service.text = (staffed ? "Staffed" : "No worker")
+            + $"  •  {places} seats" + (boosted ? "  •  Boosted" : string.Empty);
     }
 
-    private void Render()
+    private TMP_Text AddLabel(string objectName, float fontSize, TextAlignmentOptions alignment, Color color,
+        float left, float right, float top, float height)
     {
-        int shownTotal = Mathf.Max(0, total);
-        int shownCompleted = Mathf.Clamp(completed, 0, shownTotal);
-        countText.text = $"{shownCompleted}/{shownTotal}";
-        RectTransform fillRect = (RectTransform)progressFill.transform;
-        fillRect.anchorMax = new Vector2(shownTotal > 0 ? (float)shownCompleted / shownTotal : 0f, 1f);
-        statusText.text = WaveNeedPresentation.StatusLabel(status);
-        statusText.color = WaveNeedPresentation.StatusColor(status);
-        background.color = status == WaveNeedStatus.Ok && need == ResortNeed.OceanView
-            ? new Color(0.26f, 0.22f, 0.30f, 0.94f)
-            : WaveNeedPresentation.StatusBackground(status);
+        TMP_Text label = CreateText(objectName, transform, Vector2.zero, Vector2.zero, fontSize, alignment);
+        label.color = color;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Truncate;
+        PlaceTop(label.rectTransform, left, right, top, height);
+        return label;
+    }
+
+    internal static void PlaceTop(RectTransform rect, float left, float right, float top, float height)
+    {
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = new Vector2(left, -top - height);
+        rect.offsetMax = new Vector2(right, -top);
+    }
+
+    internal static Image AddImage(string objectName, Transform parent, Color color)
+    {
+        var obj = new GameObject(objectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+        obj.transform.SetParent(parent, false);
+        Image image = obj.GetComponent<Image>();
+        image.color = color;
+        image.raycastTarget = false;
+        return image;
     }
 
     public static TMP_Text CreateText(string objectName, Transform parent, Vector2 position,
         Vector2 size, float fontSize, TextAlignmentOptions alignment)
     {
-        GameObject textObject = new GameObject(objectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
-        RectTransform rect = (RectTransform)textObject.transform;
-        rect.SetParent(parent, false);
-        Place(rect, position, size);
-        TMP_Text label = textObject.GetComponent<TMP_Text>();
+        var obj = new GameObject(objectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
+        obj.transform.SetParent(parent, false);
+        TMP_Text label = obj.GetComponent<TMP_Text>();
+        Place(label.rectTransform, position, size);
         label.font = TMP_Settings.defaultFontAsset;
         label.fontSize = fontSize;
         label.alignment = alignment;
@@ -162,21 +159,9 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         return label;
     }
 
-    private static Image CreateImage(string objectName, Transform parent, Vector2 position, Vector2 size, Color color)
-    {
-        GameObject imageObject = new GameObject(objectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform rect = (RectTransform)imageObject.transform;
-        rect.SetParent(parent, false);
-        Place(rect, position, size);
-        Image image = imageObject.GetComponent<Image>();
-        image.color = color;
-        return image;
-    }
-
     private static void Place(RectTransform rect, Vector2 position, Vector2 size)
     {
-        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
         rect.anchoredPosition = position;
         rect.sizeDelta = size;
     }

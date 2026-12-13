@@ -4,21 +4,12 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>Compact live need strip that expands into the full wave service panel.</summary>
 public sealed class WaveNeedsPanelUI : MonoBehaviour
 {
-    private sealed class MiniNeedRow
-    {
-        public ResortNeed Need;
-        public RectTransform Rect;
-        public Image Background;
-        public TMP_Text Name;
-        public TMP_Text Trend;
-        public TMP_Text Status;
-        public int DisplayedTrend;
-        public TMP_Text Count;
-        public Image Fill;
-    }
+    private const float Margin = 12f;
+    private const float HeaderHeight = 72f;
+    private const float RowGap = 8f;
+    private const float DefaultTop = 188f;
 
     [SerializeField] private GuestWaveController controller;
     [Header("Need icons (SVG textures)")]
@@ -28,85 +19,46 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
     [SerializeField] private Texture relaxIcon;
     [SerializeField] private Texture oceanViewIcon;
 
-    private readonly List<WaveNeedSnapshot> snapshots = new List<WaveNeedSnapshot>(5);
-    private readonly Dictionary<ResortNeed, WaveNeedRowUI> rows = new Dictionary<ResortNeed, WaveNeedRowUI>(5);
-    private readonly Dictionary<ResortNeed, MiniNeedRow> miniRows = new Dictionary<ResortNeed, MiniNeedRow>(5);
-    private readonly Dictionary<ResortNeed, QueueTrendPresentation> queueTrends =
-        new Dictionary<ResortNeed, QueueTrendPresentation>(5);
-    private readonly Dictionary<GameObject, bool> sceneChildStates = new Dictionary<GameObject, bool>();
-    private readonly HashSet<ResortNeed> filteredLockedNeeds = new HashSet<ResortNeed>();
-    private RectTransform expandedContent;
-    private RectTransform compactContent;
+    private readonly Dictionary<ResortNeed, WaveNeedRowUI> rows = new();
+    private readonly Dictionary<ResortNeed, QueueTrendPresentation> queueTrends = new();
+    private readonly List<WaveNeedSnapshot> snapshots = new(5);
+    private RectTransform panel;
     private TMP_Text arrivalText;
-    private TMP_Text compactArrivalText;
     private TMP_Text toggleText;
-    private Button toggleButton;
-    private GameObject collapseControl;
     private Action<ResortNeed> managementOpener;
-    private bool waveOverlayMode;
-    private bool expanded = true;
+    private float topInset = DefaultTop;
 
-    public bool IsCompactWaveOverlay => waveOverlayMode && !expanded;
-    public bool BlocksIslandInput => !IsCompactWaveOverlay;
+    public bool IsExpanded { get; private set; }
 
-    /// <summary>SCRUM-84 supplies the navigation entry point to building staffing controls.</summary>
-    public void SetManagementOpener(Action<ResortNeed> opener)
+    public void SetManagementOpener(Action<ResortNeed> opener) => managementOpener = opener;
+
+    public void SetExpanded(bool expanded)
     {
-        managementOpener = opener;
-        foreach (WaveNeedRowUI row in rows.Values)
-            row.SetNavigationAvailable(opener != null);
+        if (IsExpanded == expanded) return;
+        IsExpanded = expanded;
+        ApplyLayout();
     }
 
-    public void SetWaveOverlayMode(bool active)
+    public void SetRushNoticeVisible(bool visible)
     {
-        waveOverlayMode = active;
-        expanded = !active;
-        ApplyPanelLayout();
-    }
-
-    public void SetExpanded(bool value)
-    {
-        if (!waveOverlayMode) return;
-        expanded = value;
-        ApplyPanelLayout();
+        float inset = visible ? 274f : DefaultTop;
+        if (topInset == inset) return;
+        topInset = inset;
+        ApplyLayout();
     }
 
     private void OnEnable()
     {
         if (controller == null) controller = FindAnyObjectByType<GuestWaveController>();
-        if (rows.Count == 0) BuildUI();
-        if (controller == null)
-        {
-            arrivalText.text = "Wave data unavailable";
-            return;
-        }
+        if (panel == null) BuildUI();
+        if (controller == null) return;
 
         controller.OnWaveStarted += HandleWaveStarted;
         controller.OnWaveStateChanged += HandleStateChanged;
-        controller.OnNeedProgressChanged += HandleNeedProgressChanged;
-        controller.OnNeedStatusChanged += HandleNeedStatusChanged;
         controller.OnNeedStateChanged += HandleNeedStateChanged;
         controller.OnServicePerformanceChanged += HandlePerformanceChanged;
         controller.OnArrivalProgressChanged += HandleArrivalProgressChanged;
-        waveOverlayMode = IsLiveWave(controller.CurrentState);
-        expanded = !waveOverlayMode;
-        ResetQueueTrends();
-        ApplyPanelLayout();
-        RefreshFromSimulation();
-    }
-
-    private void Update()
-    {
-        if (!waveOverlayMode) return;
-        foreach (WaveNeedSnapshot snapshot in snapshots)
-        {
-            if (!miniRows.TryGetValue(snapshot.Need, out MiniNeedRow mini)
-                || mini.DisplayedTrend == queueTrends[snapshot.Need].Direction) continue;
-            if (rows.TryGetValue(snapshot.Need, out WaveNeedRowUI row))
-                row.SetQueueFeedback(snapshot.Waiting, snapshot.Processing,
-                    queueTrends[snapshot.Need].Direction);
-            UpdateMiniNeed(snapshot);
-        }
+        Refresh();
     }
 
     private void OnDisable()
@@ -114,8 +66,6 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         if (controller == null) return;
         controller.OnWaveStarted -= HandleWaveStarted;
         controller.OnWaveStateChanged -= HandleStateChanged;
-        controller.OnNeedProgressChanged -= HandleNeedProgressChanged;
-        controller.OnNeedStatusChanged -= HandleNeedStatusChanged;
         controller.OnNeedStateChanged -= HandleNeedStateChanged;
         controller.OnServicePerformanceChanged -= HandlePerformanceChanged;
         controller.OnArrivalProgressChanged -= HandleArrivalProgressChanged;
@@ -123,395 +73,189 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
 
     private void BuildUI()
     {
-        RectTransform panel = (RectTransform)transform;
-        foreach (Transform child in panel)
-            sceneChildStates[child.gameObject] = child.gameObject.activeSelf;
-        panel.sizeDelta = new Vector2(900f, 740f);
-        Image panelBackground = GetComponent<Image>();
-        if (panelBackground != null) panelBackground.color = new Color(0.11f, 0.25f, 0.22f, 0.985f);
+        panel = (RectTransform)transform;
+        foreach (Transform child in panel) child.gameObject.SetActive(false);
 
-        GameObject expandedObject = new GameObject("ExpandedWaveNeedsContent", typeof(RectTransform));
-        expandedContent = (RectTransform)expandedObject.transform;
-        expandedContent.SetParent(panel, false);
-        expandedContent.anchorMin = Vector2.zero;
-        expandedContent.anchorMax = Vector2.one;
-        expandedContent.offsetMin = Vector2.zero;
-        expandedContent.offsetMax = Vector2.zero;
+        Image card = GetComponent<Image>();
+        card.color = new Color32(255, 245, 220, 253);
+        var shadow = gameObject.AddComponent<Shadow>();
+        shadow.effectColor = new Color32(17, 47, 42, 105);
+        shadow.effectDistance = new Vector2(0f, -4f);
+        Button cardButton = MakeButton(card);
+        cardButton.transition = Selectable.Transition.None;
+        cardButton.onClick.AddListener(() => SetExpanded(true));
 
-        GameObject compactObject = new GameObject("CompactWaveNeedsContent", typeof(RectTransform));
-        compactContent = (RectTransform)compactObject.transform;
-        compactContent.SetParent(panel, false);
-        compactContent.anchorMin = Vector2.zero;
-        compactContent.anchorMax = Vector2.one;
-        compactContent.offsetMin = Vector2.zero;
-        compactContent.offsetMax = Vector2.zero;
+        Image header = WaveNeedRowUI.AddImage("Header", panel, new Color32(23, 100, 91, 255));
+        WaveNeedRowUI.PlaceTop(header.rectTransform, Margin, -Margin, Margin, HeaderHeight);
+        MakeButton(header).onClick.AddListener(() => SetExpanded(!IsExpanded));
 
-        arrivalText = WaveNeedRowUI.CreateText("WaveNeedsStatus", expandedContent,
-            new Vector2(-80f, 245f), new Vector2(620f, 36f), 24f, TextAlignmentOptions.Center);
-        arrivalText.color = Color.white;
+        TMP_Text title = CreateHeaderLabel("Title", header.transform, 28f, 12f, -116f, 7f, 32f);
+        title.text = "Guest needs";
+        title.fontStyle = FontStyles.Bold;
+        title.color = new Color32(255, 250, 234, 255);
+        arrivalText = CreateHeaderLabel("WaveStatus", header.transform, 17f, 12f, -88f, 40f, 23f);
+        arrivalText.color = new Color32(210, 242, 226, 255);
 
-        collapseControl = CreateButton("CollapseWaveNeeds", expandedContent,
-            new Vector2(340f, 245f), new Vector2(120f, 48f), "CLOSE");
-        collapseControl.GetComponent<Button>().onClick.AddListener(CollapseOrClose);
+        Image toggle = WaveNeedRowUI.AddImage("ToggleBadge", header.transform, new Color32(255, 222, 153, 255));
+        toggle.rectTransform.anchorMin = toggle.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+        toggle.rectTransform.pivot = new Vector2(1f, 0.5f);
+        toggle.rectTransform.anchoredPosition = new Vector2(-12f, 0f);
+        toggle.rectTransform.sizeDelta = new Vector2(94f, 38f);
+        toggleText = WaveNeedRowUI.CreateText("Toggle", toggle.transform, Vector2.zero,
+            new Vector2(90f, 33f), 17f, TextAlignmentOptions.Center);
+        toggleText.color = WaveNeedRowUI.Ink;
+        toggleText.fontStyle = FontStyles.Bold;
 
         foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
         {
-            queueTrends.Add(need, new QueueTrendPresentation());
-            int index = rows.Count;
-            GameObject rowObject = new GameObject("NeedRow_" + need, typeof(RectTransform), typeof(CanvasRenderer));
-            RectTransform rect = (RectTransform)rowObject.transform;
-            rect.SetParent(expandedContent, false);
-            Place(rect, new Vector2(0f, 166f - index * 75f), new Vector2(820f, 72f));
-            WaveNeedRowUI row = rowObject.AddComponent<WaveNeedRowUI>();
-            row.Initialize(need, IconFor(need), OpenManagement);
-            row.SetNavigationAvailable(managementOpener != null);
-            rowObject.SetActive(false);
+            var obj = new GameObject("NeedRow_" + need, typeof(RectTransform), typeof(CanvasRenderer));
+            obj.transform.SetParent(panel, false);
+            WaveNeedRowUI row = obj.AddComponent<WaveNeedRowUI>();
+            row.Initialize(need, GetIconFor(need), SelectNeed);
+            obj.SetActive(false);
             rows.Add(need, row);
-            miniRows.Add(need, BuildMiniNeed(compactContent, need));
+            queueTrends.Add(need, new QueueTrendPresentation());
         }
-
-        GameObject miniToggle = CreateButton("ExpandWaveNeeds", compactContent,
-            new Vector2(0f, 43f), new Vector2(860f, 30f), "GUEST NEEDS  •  TAP TO EXPAND");
-        toggleButton = miniToggle.GetComponent<Button>();
-        toggleText = miniToggle.GetComponentInChildren<TMP_Text>();
-        toggleButton.onClick.AddListener(() => SetExpanded(true));
-        compactArrivalText = WaveNeedRowUI.CreateText("CompactWaveStatus", compactContent,
-            new Vector2(0f, 19f), new Vector2(850f, 24f), 16f, TextAlignmentOptions.Center);
-        compactArrivalText.color = Color.white;
     }
 
-    private MiniNeedRow BuildMiniNeed(RectTransform parent, ResortNeed need)
+    private void ApplyLayout()
     {
-        GameObject card = CreateButton("MiniNeed_" + need, parent, Vector2.zero,
-            new Vector2(160f, 52f), string.Empty);
-        Button button = card.GetComponent<Button>();
-        button.onClick.AddListener(() => SetExpanded(true));
-        RectTransform rect = (RectTransform)card.transform;
-        Image background = card.GetComponent<Image>();
-        background.color = new Color(0.12f, 0.28f, 0.24f, 0.94f);
+        if (panel == null) return;
 
-        TMP_Text name = WaveNeedRowUI.CreateText("NeedName", rect, new Vector2(-38f, 13f),
-            new Vector2(82f, 20f), 16f, TextAlignmentOptions.MidlineLeft);
-        name.text = WaveNeedPresentation.NameFor(need);
-        name.color = Color.white;
-        TMP_Text trend = WaveNeedRowUI.CreateText("QueueTrend", rect, new Vector2(17f, 13f),
-            new Vector2(20f, 22f), 21f, TextAlignmentOptions.Center);
-        trend.text = string.Empty;
-        TMP_Text count = WaveNeedRowUI.CreateText("NeedCount", rect, new Vector2(56f, 13f),
-            new Vector2(56f, 20f), 16f, TextAlignmentOptions.MidlineRight);
-        count.color = Color.white;
-        TMP_Text status = WaveNeedRowUI.CreateText("ServiceStatus", rect, new Vector2(0f, -6f),
-            new Vector2(148f, 18f), 17f, TextAlignmentOptions.Center);
-        status.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Ok);
-
-        Image track = CreateImage("ProgressTrack", rect, new Vector2(0f, -20f),
-            new Vector2(140f, 6f), new Color(0.04f, 0.13f, 0.13f, 0.95f));
-        GameObject fillObject = new GameObject("ProgressFill", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform fillRect = (RectTransform)fillObject.transform;
-        fillRect.SetParent(track.transform, false);
-        fillRect.anchorMin = Vector2.zero;
-        fillRect.anchorMax = new Vector2(0f, 1f);
-        fillRect.offsetMin = Vector2.zero;
-        fillRect.offsetMax = Vector2.zero;
-        Image fill = fillObject.GetComponent<Image>();
-        fill.color = WaveNeedPresentation.ColorFor(need);
-        fill.raycastTarget = false;
-        card.SetActive(false);
-        return new MiniNeedRow { Need = need, Rect = rect, Background = background,
-            Name = name, Trend = trend, Status = status, Count = count, Fill = fill };
-    }
-
-    private void ApplyPanelLayout()
-    {
-        if (expandedContent == null) return;
-        RectTransform panel = (RectTransform)transform;
-        if (waveOverlayMode)
+        float rowHeight = IsExpanded ? 107f : 60f;
+        int visible = 0;
+        foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
         {
-            RectTransform parent = panel.parent as RectTransform;
-            float width = parent != null ? Mathf.Min(920f, parent.rect.width - 32f) : 880f;
-            float height = expanded ? 650f : 138f;
-            panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0f);
-            panel.pivot = new Vector2(0.5f, 0f);
-            panel.anchoredPosition = new Vector2(0f, 130f);
-            panel.sizeDelta = new Vector2(Mathf.Max(320f, width), height);
-        }
-        else
-        {
-            panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0.5f);
-            panel.pivot = new Vector2(0.5f, 0.5f);
-            panel.anchoredPosition = Vector2.zero;
-            panel.sizeDelta = new Vector2(900f, 740f);
+            WaveNeedRowUI row = rows[need];
+            row.SetExpanded(IsExpanded, managementOpener != null);
+            if (!row.gameObject.activeSelf) continue;
+            float top = Margin + HeaderHeight + RowGap + visible * (rowHeight + RowGap);
+            WaveNeedRowUI.PlaceTop((RectTransform)row.transform, Margin, -Margin, top, rowHeight);
+            visible++;
         }
 
-        foreach (KeyValuePair<GameObject, bool> child in sceneChildStates)
-            if (child.Key != null) child.Key.SetActive(!waveOverlayMode && child.Value);
-        expandedContent.gameObject.SetActive(!waveOverlayMode || expanded);
-        collapseControl.SetActive(waveOverlayMode && expanded);
-        compactContent.gameObject.SetActive(waveOverlayMode && !expanded);
-        if (toggleText != null) toggleText.text = "GUEST NEEDS  •  TAP TO EXPAND";
-        LayoutMiniRows();
+        float height = 2f * Margin + HeaderHeight + visible * (rowHeight + RowGap);
+        panel.anchorMin = panel.anchorMax = panel.pivot = Vector2.one;
+        panel.anchoredPosition = new Vector2(-24f, -topInset);
+        panel.sizeDelta = new Vector2(IsExpanded ? 520f : 400f, height);
+        toggleText.text = IsExpanded ? "Less  -" : "Details  +";
+        FitToViewport();
     }
 
-    private void LateUpdate()
+    private void OnRectTransformDimensionsChange()
     {
-        RectTransform panel = (RectTransform)transform;
-        if (panel.parent is not RectTransform parent) return;
-        // Scale the expanded layout as a unit so the close button and last row
-        // stay within the space between the top HUD and the bottom navigation.
-        float scale = waveOverlayMode && expanded
-            ? Mathf.Clamp((parent.rect.height - 254f) / panel.rect.height, 0.25f, 1f) : 1f;
+        FitToViewport();
+    }
+
+    private void FitToViewport()
+    {
+        if (panel == null || panel.parent is not RectTransform parent) return;
+        float widthScale = (parent.rect.width - 48f) / panel.sizeDelta.x;
+        float heightScale = (parent.rect.height - topInset - 126f) / panel.sizeDelta.y;
+        float scale = Mathf.Clamp(Mathf.Min(widthScale, heightScale), 0.1f, 1f);
         panel.localScale = Vector3.one * scale;
     }
 
-    private void LayoutMiniRows()
-    {
-        if (compactContent == null) return;
-        RectTransform parent = compactContent;
-        List<MiniNeedRow> visible = new List<MiniNeedRow>(miniRows.Count);
-        foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
-            if (miniRows[need].Rect.gameObject.activeSelf) visible.Add(miniRows[need]);
-        if (visible.Count == 0) return;
-
-        float width = Mathf.Max(72f, (parent.rect.width - 24f - (visible.Count - 1) * 8f) / visible.Count);
-        float startX = -(visible.Count - 1) * (width + 8f) * 0.5f;
-        for (int i = 0; i < visible.Count; i++)
-        {
-            RectTransform rect = visible[i].Rect;
-            rect.sizeDelta = new Vector2(width, 52f);
-            rect.anchoredPosition = new Vector2(startX + i * (width + 8f), -39f);
-        }
-    }
-
-    private void RefreshFromSimulation()
+    private void Refresh()
     {
         controller.GetNeedSnapshots(snapshots);
-        filteredLockedNeeds.Clear();
-        foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
-        {
-            rows[need].gameObject.SetActive(false);
-            miniRows[need].Rect.gameObject.SetActive(false);
-        }
+        foreach (WaveNeedRowUI row in rows.Values) row.gameObject.SetActive(false);
 
         foreach (WaveNeedSnapshot snapshot in snapshots)
         {
-            if (snapshot.Total <= 0) continue;
-            if (!controller.IsNeedUnlocked(snapshot.Need))
-            {
-                filteredLockedNeeds.Add(snapshot.Need);
-                continue;
-            }
-            if (rows.TryGetValue(snapshot.Need, out WaveNeedRowUI row))
-            {
-                queueTrends[snapshot.Need].Observe(snapshot.Waiting);
-                row.SetSnapshot(snapshot);
-                row.SetQueueFeedback(snapshot.Waiting, snapshot.Processing,
-                    queueTrends[snapshot.Need].Direction);
-                RefreshRowServiceInfo(row, snapshot);
-                row.gameObject.SetActive(true);
-            }
-            UpdateMiniNeed(snapshot);
+            if (snapshot.Total <= 0 || !controller.IsNeedUnlocked(snapshot.Need)) continue;
+            WaveNeedRowUI row = rows[snapshot.Need];
+            row.gameObject.SetActive(true);
+            RenderSnapshot(snapshot, row);
+            RefreshServiceInfo(snapshot.Need, row);
         }
+
         UpdateArrivalText();
-        LayoutMiniRows();
+        ApplyLayout();
     }
 
-    private void UpdateMiniNeed(WaveNeedSnapshot snapshot)
+    private void RenderSnapshot(WaveNeedSnapshot snapshot, WaveNeedRowUI row)
     {
-        if (!miniRows.TryGetValue(snapshot.Need, out MiniNeedRow row)) return;
-        int total = Mathf.Max(0, snapshot.Total);
-        int completed = Mathf.Clamp(snapshot.Completed, 0, total);
-        row.Rect.gameObject.SetActive(total > 0);
-        row.Count.text = completed + "/" + total;
-        int direction = queueTrends[snapshot.Need].Direction;
-        row.DisplayedTrend = direction;
-        row.Trend.text = WaveNeedPresentation.QueueArrow(direction);
-        row.Trend.color = WaveNeedPresentation.QueueTrendColor(direction);
-        RectTransform fillRect = (RectTransform)row.Fill.transform;
-        float ratio = total > 0 ? (float)completed / total : 0f;
-        fillRect.anchorMax = new Vector2(ratio, 1f);
-        row.Status.text = WaveNeedPresentation.StatusLabel(snapshot.Status);
-        row.Status.color = WaveNeedPresentation.StatusColor(snapshot.Status);
-        row.Fill.color = snapshot.Status == WaveNeedStatus.Ok
-            ? WaveNeedPresentation.ColorFor(snapshot.Need)
-            : WaveNeedPresentation.StatusColor(snapshot.Status);
-        row.Background.color = WaveNeedPresentation.StatusBackground(snapshot.Status);
+        QueueTrendPresentation trend = queueTrends[snapshot.Need];
+        trend.Observe(snapshot.Waiting);
+        row.SetSnapshot(snapshot);
+        row.SetQueueFeedback(snapshot.Waiting, snapshot.Processing, trend.Direction);
     }
 
-    private void RefreshRowServiceInfo(WaveNeedRowUI row, WaveNeedSnapshot snapshot)
+    private void HandleWaveStarted(int _)
     {
-        bool hasPerformance = controller.TryGetServicePerformance(snapshot.Need, out ServicePerformance performance);
-        bool staffed = hasPerformance && performance.Staffed;
-        bool boosted = hasPerformance && performance.EnergyBoosted;
-        int places = controller.TryGetServicePlaces(snapshot.Need, out int capacity) ? capacity : 0;
-        row.SetServiceInfo(staffed, places, boosted, snapshot);
+        foreach (QueueTrendPresentation trend in queueTrends.Values) trend.Reset();
+        Refresh();
     }
 
-    private void UpdateArrivalText()
-    {
-        string text;
-        switch (controller.CurrentState)
-        {
-            case GuestWaveState.Ready:
-                text = "Start a wave to see guest needs";
-                break;
-            case GuestWaveState.Completed:
-                text = "All guests arrived • wave complete";
-                break;
-            case GuestWaveState.Resolving:
-                text = "Arrivals ended • finishing services";
-                break;
-            case GuestWaveState.Paused:
-                text = controller.AreNeedArrivalsClosed ? "Arrivals ended • wave paused" : "Wave paused";
-                break;
-            default:
-                text = controller.AreNeedArrivalsClosed ? "Arrivals ended • queues still serving" : "Guests arriving";
-                break;
-        }
-        arrivalText.text = text;
-        if (compactArrivalText != null) compactArrivalText.text = text;
-    }
-
-    private void HandleWaveStarted(int _) => RefreshFromSimulation();
-    private void HandleStateChanged(GuestWaveState state)
-    {
-        if (state == GuestWaveState.Active || state == GuestWaveState.Ready
-            || state == GuestWaveState.Completed)
-            ResetQueueTrends();
-        bool active = IsLiveWave(state);
-        if (active != waveOverlayMode) SetWaveOverlayMode(active);
-        RefreshFromSimulation();
-    }
+    private void HandleStateChanged(GuestWaveState _) => UpdateArrivalText();
     private void HandleArrivalProgressChanged(float _) => UpdateArrivalText();
-
-    private void HandleNeedProgressChanged(ResortNeed need, int completed, int total)
-    {
-        if (!rows.TryGetValue(need, out WaveNeedRowUI row)) return;
-        if (!row.gameObject.activeSelf)
-        {
-            if (total <= 0 || filteredLockedNeeds.Contains(need)) return;
-            if (controller.IsNeedUnlocked(need)) RefreshFromSimulation();
-            else filteredLockedNeeds.Add(need);
-            return;
-        }
-        row.SetProgress(completed, total);
-        foreach (WaveNeedSnapshot snapshot in snapshots)
-            if (snapshot.Need == need) { UpdateMiniNeed(new WaveNeedSnapshot(need, completed, total,
-                snapshot.Arrived, snapshot.Waiting, snapshot.Processing, snapshot.Status)); break; }
-    }
-
-    private void HandleNeedStatusChanged(ResortNeed need, WaveNeedStatus status, int _)
-    {
-        if (rows.TryGetValue(need, out WaveNeedRowUI row) && row.gameObject.activeSelf)
-            row.SetStatus(status);
-        for (int i = 0; i < snapshots.Count; i++)
-        {
-            WaveNeedSnapshot snapshot = snapshots[i];
-            if (snapshot.Need != need) continue;
-            snapshots[i] = new WaveNeedSnapshot(need, snapshot.Completed, snapshot.Total,
-                snapshot.Arrived, snapshot.Waiting, snapshot.Processing, status);
-            if (row != null && row.gameObject.activeSelf)
-                RefreshRowServiceInfo(row, snapshots[i]);
-            UpdateMiniNeed(snapshots[i]);
-            break;
-        }
-    }
 
     private void HandleNeedStateChanged(WaveNeedSnapshot snapshot)
     {
-        if (!queueTrends.TryGetValue(snapshot.Need, out QueueTrendPresentation trend)) return;
-        trend.Observe(snapshot.Waiting);
-        for (int i = 0; i < snapshots.Count; i++)
-            if (snapshots[i].Need == snapshot.Need) { snapshots[i] = snapshot; break; }
         if (rows.TryGetValue(snapshot.Need, out WaveNeedRowUI row) && row.gameObject.activeSelf)
-        {
-            row.SetSnapshot(snapshot);
-            row.SetQueueFeedback(snapshot.Waiting, snapshot.Processing, trend.Direction);
-            RefreshRowServiceInfo(row, snapshot);
-        }
-        UpdateMiniNeed(snapshot);
+            RenderSnapshot(snapshot, row);
     }
 
     private void HandlePerformanceChanged(ServicePerformance performance)
     {
-        if (!rows.TryGetValue(performance.Need, out WaveNeedRowUI row) || !row.gameObject.activeSelf)
-            return;
-        foreach (WaveNeedSnapshot snapshot in snapshots)
-            if (snapshot.Need == performance.Need)
-            {
-                RefreshRowServiceInfo(row, snapshot);
-                break;
-            }
+        if (rows.TryGetValue(performance.Need, out WaveNeedRowUI row) && row.gameObject.activeSelf)
+            SetServiceInfo(performance.Need, row, performance);
     }
 
-    private void ResetQueueTrends()
+    private void RefreshServiceInfo(ResortNeed need, WaveNeedRowUI row)
     {
-        foreach (QueueTrendPresentation trend in queueTrends.Values) trend.Reset();
+        controller.TryGetServicePerformance(need, out ServicePerformance performance);
+        SetServiceInfo(need, row, performance);
     }
 
-    private void OpenManagement(ResortNeed need) => managementOpener?.Invoke(need);
-
-    private void CollapseOrClose()
+    private void SetServiceInfo(ResortNeed need, WaveNeedRowUI row, ServicePerformance performance)
     {
-        if (waveOverlayMode) SetExpanded(false);
-        else gameObject.SetActive(false);
+        controller.TryGetServicePlaces(need, out int places);
+        row.SetServiceInfo(performance.Staffed, places, performance.EnergyBoosted);
     }
 
-    private static bool IsLiveWave(GuestWaveState state) => state == GuestWaveState.Active
-        || state == GuestWaveState.Resolving || state == GuestWaveState.Paused;
-
-    private Texture IconFor(ResortNeed need)
+    private void UpdateArrivalText()
     {
-        switch (need)
+        arrivalText.text = controller.CurrentState switch
         {
-            case ResortNeed.Rooms: return roomsIcon;
-            case ResortNeed.Drinks: return drinksIcon;
-            case ResortNeed.Food: return foodIcon;
-            case ResortNeed.Relax: return relaxIcon;
-            case ResortNeed.OceanView: return oceanViewIcon;
-            default: return null;
-        }
+            GuestWaveState.Paused => "Wave paused",
+            GuestWaveState.Resolving => "Finishing services",
+            _ => controller.AreNeedArrivalsClosed ? "Serving remaining guests" : "Guests arriving"
+        };
     }
 
-    /// <summary>Reuses the scene-assigned service icons in the preparation view.</summary>
-    public Texture GetIconFor(ResortNeed need) => IconFor(need);
-
-    private static GameObject CreateButton(string objectName, RectTransform parent, Vector2 position,
-        Vector2 size, string label)
+    private void SelectNeed(ResortNeed need)
     {
-        GameObject buttonObject = new GameObject(objectName,
-            typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
-        RectTransform rect = (RectTransform)buttonObject.transform;
-        rect.SetParent(parent, false);
-        Place(rect, position, size);
-        Image image = buttonObject.GetComponent<Image>();
-        image.color = new Color(0.10f, 0.27f, 0.23f, 0.985f);
-        Button button = buttonObject.GetComponent<Button>();
-        button.transition = Selectable.Transition.ColorTint;
-        TMP_Text text = WaveNeedRowUI.CreateText(objectName + "Label", rect, Vector2.zero,
-            size - new Vector2(12f, 4f), 16f, TextAlignmentOptions.Center);
-        text.text = label;
-        text.color = Color.white;
-        return buttonObject;
+        if (IsExpanded) managementOpener?.Invoke(need);
+        else SetExpanded(true);
     }
 
-    private static Image CreateImage(string objectName, Transform parent, Vector2 position, Vector2 size, Color color)
+    public Texture GetIconFor(ResortNeed need) => need switch
     {
-        GameObject imageObject = new GameObject(objectName,
-            typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform rect = (RectTransform)imageObject.transform;
-        rect.SetParent(parent, false);
-        Place(rect, position, size);
-        Image image = imageObject.GetComponent<Image>();
-        image.color = color;
-        image.raycastTarget = false;
-        return image;
+        ResortNeed.Rooms => roomsIcon,
+        ResortNeed.Drinks => drinksIcon,
+        ResortNeed.Food => foodIcon,
+        ResortNeed.Relax => relaxIcon,
+        ResortNeed.OceanView => oceanViewIcon,
+        _ => null
+    };
+
+    private static Button MakeButton(Image image)
+    {
+        image.raycastTarget = true;
+        Button button = image.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        return button;
     }
 
-    private static void Place(RectTransform rect, Vector2 position, Vector2 size)
+    private static TMP_Text CreateHeaderLabel(string name, Transform parent, float size,
+        float left, float right, float top, float height)
     {
-        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-        rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.anchoredPosition = position;
-        rect.sizeDelta = size;
+        TMP_Text label = WaveNeedRowUI.CreateText(name, parent, Vector2.zero, Vector2.zero, size, TextAlignmentOptions.MidlineLeft);
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Truncate;
+        WaveNeedRowUI.PlaceTop(label.rectTransform, left, right, top, height);
+        return label;
     }
 }
