@@ -6,7 +6,8 @@ using UnityEngine;
 
 public sealed class GuestSpawner : MonoBehaviour
 {
-    private sealed class PendingVisit
+    [Serializable]
+    internal sealed class PendingVisit
     {
         public ResortNeed Need;
         public int UnitIndex;
@@ -115,7 +116,39 @@ public sealed class GuestSpawner : MonoBehaviour
         spawnCountdown = spawnInterval;
     }
 
-    private void SpawnGuest(int guestIndex)
+    [Serializable]
+    internal sealed class SavedGroup
+    {
+        public GuestMovement.SavedGuest[] guests;
+        public PendingVisit[] pending;
+        public int nextRecipient;
+        public float countdown;
+    }
+
+    internal SavedGroup Capture() => new SavedGroup
+    {
+        guests = spawnedGuests.ConvertAll(guest => guest.Capture()).ToArray(),
+        pending = pendingVisits.ToArray(), nextRecipient = nextVisualRecipient, countdown = spawnCountdown
+    };
+
+    internal void Restore(WaveCheckpoint wave)
+    {
+        SavedGroup group = wave.group;
+        nextVisualRecipient = group.nextRecipient;
+        spawnCountdown = group.countdown;
+        returningGuests = wave.finished;
+        foreach (var guest in group.guests)
+        {
+            SpawnGuest(nextGuestIndex, guest.variant);
+            guestsByIndex[nextGuestIndex++].Restore(guest);
+        }
+        foreach (var pending in group.pending) pendingVisits.Enqueue(pending);
+        foreach (var service in wave.services)
+            for (int i = 0; i < service.Arrived; i++)
+                routedNeedUnits.Add(((long)(int)service.Need << 32) | (uint)i);
+    }
+
+    private void SpawnGuest(int guestIndex, int savedVariant = -1)
     {
         Vector3 entrancePosition = spawnPoint.position;
         GameObject guestObject = Instantiate(guestPrefab, entrancePosition, spawnPoint.rotation);
@@ -129,7 +162,7 @@ public sealed class GuestSpawner : MonoBehaviour
             return;
         }
 
-        movement.BeginWave(entrancePosition, waveController);
+        movement.BeginWave(entrancePosition, waveController, savedVariant);
         movement.StartedWalking += HandleGuestStartedWalking;
         movement.ReturnedToEntrance += HandleGuestReturned;
         spawnedGuests.Add(movement);

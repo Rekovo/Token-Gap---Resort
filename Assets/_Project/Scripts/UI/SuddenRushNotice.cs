@@ -46,7 +46,11 @@ internal sealed class SuddenRushNotice
         dismissLabel = dismiss.GetComponentInChildren<TMP_Text>();
         move.onClick.AddListener(() => { if (target.HasValue) openWorkers(target.Value); });
         energy.onClick.AddListener(() => { if (target.HasValue) controller.TryBoost(target.Value); });
-        dismiss.onClick.AddListener(Clear);
+        dismiss.onClick.AddListener(() =>
+        {
+            controller.RushDismissed = true;
+            Clear();
+        });
         Clear();
     }
 
@@ -54,8 +58,9 @@ internal sealed class SuddenRushNotice
     {
         target = need;
         nextEnergyRefresh = 0f;
-        staffed = false;
-        boosted = controller.TryGetServicePerformance(need, out ServicePerformance rate) && rate.EnergyBoosted;
+        controller.TryGetServicePerformance(need, out ServicePerformance rate);
+        staffed = rate.Staffed;
+        boosted = rate.EnergyBoosted;
         title.text = "SUDDEN RUSH  •  " + WaveNeedPresentation.NameFor(need);
     }
 
@@ -84,7 +89,10 @@ internal sealed class SuddenRushNotice
     {
         bool showFeedback = feedback != null && Time.unscaledTime < feedbackUntil;
         if (target.HasValue && !showFeedback && !controller.IsRushQueueActive(target.Value))
+        {
+            controller.RushDismissed = true;
             Clear();
+        }
         panel.gameObject.SetActive(target.HasValue && !menuOpen && controller.CurrentState != GuestWaveState.Paused);
         if (!IsVisible) return;
         move.interactable = !staffed;
