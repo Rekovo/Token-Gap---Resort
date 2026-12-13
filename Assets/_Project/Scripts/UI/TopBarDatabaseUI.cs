@@ -50,7 +50,7 @@ public class TopBarDatabaseUI : MonoBehaviour
         label.fontSizeMin = minimumFontSize;
         label.fontSizeMax = fontSize;
         label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
         label.raycastTarget = false;
         if (label.TryGetComponent(out LayoutElement layout))
         {
@@ -119,6 +119,12 @@ public class TopBarDatabaseUI : MonoBehaviour
     }
 
     private void HandleWaveStarted(int _)
+    {
+        waveRewardCoins = null;
+        UpdateMoney();
+    }
+
+    public void ClearWaveRewardFeedback()
     {
         waveRewardCoins = null;
         UpdateMoney();

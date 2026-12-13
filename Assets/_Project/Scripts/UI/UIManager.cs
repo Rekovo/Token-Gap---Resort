@@ -20,7 +20,13 @@ public class UIManager : MonoBehaviour
     private GameObject buildReturnPanel;
     private GuestWaveController waveController;
     private WaveResultsPanelUI resultsPanel;
+    private UpgradeSuggestionPanelUI upgradeSuggestion;
+    private PrototypeCompletionPanelUI prototypeCompletion;
+    private AreaPurchasePanel areaPurchasePanel;
     private UpcomingWavePanelUI upcomingWave;
+    private bool suggestedUpgradePurchased;
+    private bool automaticAreaOfferOpen;
+    private bool automaticAreaPurchased;
     private string shownCompletionToken;
     private readonly HashSet<ResortNeed> activeBottlenecks = new HashSet<ResortNeed>();
     private readonly Queue<ResortNeed> pendingBottleneckNotices = new Queue<ResortNeed>();
@@ -41,7 +47,9 @@ public class UIManager : MonoBehaviour
 
     public bool IsAnyMenuOpen => buildMenuPanel.activeSelf || workersMenuPanel.activeSelf
         || settingsPanel.activeSelf || (upcomingWave != null && upcomingWave.gameObject.activeSelf)
-        || (resultsPanel != null && resultsPanel.IsShowing);
+        || (resultsPanel != null && resultsPanel.IsShowing)
+        || (upgradeSuggestion != null && upgradeSuggestion.IsShowing)
+        || (prototypeCompletion != null && prototypeCompletion.IsShowing);
 
     private void Awake()
     {
@@ -71,6 +79,18 @@ public class UIManager : MonoBehaviour
         overlay.transform.SetParent(workersMenuPanel.transform.parent, false);
         resultsPanel = overlay.AddComponent<WaveResultsPanelUI>();
         resultsPanel.Initialize(waveController, ContinueAfterResults);
+        GameObject suggestion = new GameObject("UpgradeSuggestionOverlay", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        suggestion.SetActive(false);
+        suggestion.transform.SetParent(workersMenuPanel.transform.parent, false);
+        upgradeSuggestion = suggestion.AddComponent<UpgradeSuggestionPanelUI>();
+        upgradeSuggestion.Initialize(waveController, OpenSuggestedUpgrade, LaterSuggestedUpgrade);
+        GameObject completion = new GameObject("PrototypeCompletionOverlay", typeof(RectTransform),
+            typeof(CanvasRenderer), typeof(Image));
+        completion.SetActive(false);
+        completion.transform.SetParent(workersMenuPanel.transform.parent, false);
+        prototypeCompletion = completion.AddComponent<PrototypeCompletionPanelUI>();
+        prototypeCompletion.Initialize(waveController, ReturnFromPrototypeCompletion);
         CreateBottleneckNotice();
         CreateUnlockNotice();
         if (waveController != null)
@@ -94,11 +114,51 @@ public class UIManager : MonoBehaviour
             waveController.OnNeedStatusChanged += HandleNeedStatusChanged;
             waveController.OnSuddenRush += rushNotice.Show;
             waveController.OnServicePerformanceChanged += rushNotice.HandlePerformanceChanged;
+            waveController.OnBuildingUpgraded += HandleSuggestedUpgradePurchased;
+            waveController.OnBuildingPurchased += HandleAutomaticAreaPurchased;
+            PostWaveProgress progress = waveController.PostWaveProgress;
+            if (progress?.IsPending == true)
+            {
+                if (progress.Step == PostWaveStep.ResultsPending)
+                {
+                    SavedWaveResult saved = waveController.GetSavedWaveResult(progress.CompletionToken);
+                    if (saved != null)
+                    {
+                        HideMenus();
+                        resultsPanel.Show(null, saved);
+                        shownCompletionToken = progress.CompletionToken;
+                    }
+                }
+                else if (progress.Step == PostWaveStep.UpgradeSuggestionPending)
+                    ShowSavedUpgradeSuggestion();
+                else if (progress.Step == PostWaveStep.AreaUnlockPending)
+                    ShowPendingAreaOffer();
+            }
+            else if (waveController.IsPrototypeComplete && !waveController.IsPrototypeCompletionAcknowledged)
+                ShowPrototypeCompletion();
         }
     }
 
     private void Update()
     {
+        if (suggestedUpgradePurchased)
+        {
+            suggestedUpgradePurchased = false;
+            PostWaveStep? step = waveController?.PostWaveProgress?.Step;
+            if (step == PostWaveStep.AreaUnlockPending || step == PostWaveStep.FlowCompleted)
+            {
+                workersReturnPanel = null;
+                waveController.ClearPostWaveUpgradePurchase();
+                HideMenus();
+                upgradeSuggestion.Hide();
+                ContinuePostWaveAfterUpgrade();
+            }
+        }
+        if (automaticAreaPurchased)
+        {
+            automaticAreaPurchased = false;
+            FinishPostWaveToHome();
+        }
         rushNotice?.Refresh(IsAnyMenuOpen);
         if (guestsMenuPanel.activeSelf) waveNeeds?.SetRushNoticeVisible(rushNotice?.IsVisible == true);
         if (bottleneckNotice != null)
@@ -159,6 +219,8 @@ public class UIManager : MonoBehaviour
             waveController.OnNeedStatusChanged -= HandleNeedStatusChanged;
             waveController.OnSuddenRush -= rushNotice.Show;
             waveController.OnServicePerformanceChanged -= rushNotice.HandlePerformanceChanged;
+            waveController.OnBuildingUpgraded -= HandleSuggestedUpgradePurchased;
+            waveController.OnBuildingPurchased -= HandleAutomaticAreaPurchased;
         }
     }
 
@@ -217,7 +279,8 @@ public class UIManager : MonoBehaviour
                 unlockNotice.gameObject.SetActive(false);
             return;
         }
-        if (IsAnyMenuOpen || waveController.CurrentState != GuestWaveState.Ready) return;
+        if (IsAnyMenuOpen || (waveController.CurrentState != GuestWaveState.Ready
+            && !waveController.IsPrototypeComplete)) return;
         if (ShowAreaNotice("POOL", ResortNeed.Relax, "Pool")) return;
         ShowAreaNotice("BUNGALOWS", ResortNeed.OceanView, "Bungalows");
     }
@@ -289,6 +352,20 @@ public class UIManager : MonoBehaviour
 
     public void CloseAllMenus()
     {
+        if (automaticAreaOfferOpen && waveController?.PostWaveProgress?.Step == PostWaveStep.AreaUnlockPending)
+        {
+            CloseAreaOffer();
+            return;
+        }
+        if (workersReturnPanel == upgradeSuggestion?.gameObject
+            && waveController?.PostWaveProgress?.Step == PostWaveStep.UpgradeSuggestionPending)
+        {
+            workersReturnPanel = null;
+            waveController.ClearPostWaveUpgradePurchase();
+            HideMenus();
+            ShowSavedUpgradeSuggestion();
+            return;
+        }
         HideMenus();
         RefreshWaveNeeds();
     }
@@ -308,6 +385,11 @@ public class UIManager : MonoBehaviour
 
     private void OpenMenu(GameObject panel)
     {
+        if (automaticAreaOfferOpen && panel != buildMenuPanel)
+        {
+            ShowPendingAreaOffer();
+            return;
+        }
         ShowAreaHint(null);
         HideMenus();
         panel.SetActive(true);
@@ -336,18 +418,38 @@ public class UIManager : MonoBehaviour
 
     private void OpenBuildMenuForArea(string key)
     {
-        if (!buildMenuPanel.TryGetComponent<AreaPurchasePanel>(out AreaPurchasePanel offers))
+        if (automaticAreaOfferOpen)
         {
-            offers = buildMenuPanel.AddComponent<AreaPurchasePanel>();
-            offers.Initialize(waveController, CloseAreaOffer);
+            ShowPendingAreaOffer();
+            return;
         }
+        AreaPurchasePanel offers = GetAreaPurchasePanel();
         buildReturnPanel = CurrentPanel();
         offers.Focus(key);
         OpenMenu(buildMenuPanel);
     }
 
+    private AreaPurchasePanel GetAreaPurchasePanel()
+    {
+        if (areaPurchasePanel != null) return areaPurchasePanel;
+        areaPurchasePanel = buildMenuPanel.GetComponent<AreaPurchasePanel>();
+        if (areaPurchasePanel == null)
+        {
+            areaPurchasePanel = buildMenuPanel.AddComponent<AreaPurchasePanel>();
+            areaPurchasePanel.Initialize(waveController, CloseAreaOffer);
+        }
+        return areaPurchasePanel;
+    }
+
     private void CloseAreaOffer()
     {
+        if (automaticAreaOfferOpen)
+        {
+            if (waveController?.PostWaveProgress?.Step == PostWaveStep.AreaUnlockPending
+                && !waveController.ResolveAreaUnlock()) return;
+            FinishPostWaveToHome();
+            return;
+        }
         GameObject destination = buildReturnPanel;
         buildReturnPanel = null;
         CloseAllMenus();
@@ -370,7 +472,8 @@ public class UIManager : MonoBehaviour
         if (!building.IsUnlocked)
         {
             string key = building.BuildingKey;
-            if (waveController != null && waveController.CurrentState == GuestWaveState.Ready
+            if (waveController != null && (waveController.CurrentState == GuestWaveState.Ready
+                || waveController.IsPrototypeComplete)
                 && (key == "POOL" || key == "BUNGALOWS") && waveController.IsAreaEligible(key))
                 OpenBuildMenuForArea(key);
             return;
@@ -399,6 +502,13 @@ public class UIManager : MonoBehaviour
     {
         GameObject destination = workersReturnPanel;
         workersReturnPanel = null;
+        if (destination == upgradeSuggestion?.gameObject)
+        {
+            waveController?.ClearPostWaveUpgradePurchase();
+            HideMenus();
+            ShowSavedUpgradeSuggestion();
+            return;
+        }
         if (destination != null) OpenMenu(destination);
         else CloseAllMenus();
     }
@@ -412,19 +522,32 @@ public class UIManager : MonoBehaviour
     }
 
     public void OpenGuestsMenu()
+{
+    if (waveController != null && waveController.IsPrototypeComplete)
     {
-        if (IsLiveWave && waveNeeds != null)
-        {
-            bool expand = !guestsMenuPanel.activeSelf || !waveNeeds.IsExpanded;
-            CloseAllMenus();
-            waveNeeds.SetExpanded(expand);
-        }
-        else if (waveController != null && waveController.CurrentState == GuestWaveState.Ready)
-            OpenUpcomingWave();
+        ShowPrototypeCompletion();
+        return;
     }
+
+    if (IsLiveWave && waveNeeds != null)
+    {
+        bool expand = !guestsMenuPanel.activeSelf || !waveNeeds.IsExpanded;
+        CloseAllMenus();
+        waveNeeds.SetExpanded(expand);
+    }
+    else if (waveController != null && waveController.CurrentState == GuestWaveState.Ready)
+    {
+        OpenUpcomingWave();
+    }
+}
 
     private void OpenUpcomingWave()
     {
+        if (waveController != null && waveController.IsPrototypeComplete)
+        {
+            ShowPrototypeCompletion();
+            return;
+        }
         if (upcomingWave != null) OpenMenu(upcomingWave.gameObject);
     }
 
@@ -436,7 +559,6 @@ public class UIManager : MonoBehaviour
             rushNotice?.Clear();
             waveNeeds?.SetExpanded(false);
         }
-        // The forecast may still be open when the controller publishes Active.
         if (IsLiveWave && upcomingWave != null) upcomingWave.gameObject.SetActive(false);
         RefreshWaveNeeds();
         if (state == GuestWaveState.Ready) OpenUpcomingWave();
@@ -463,8 +585,150 @@ public class UIManager : MonoBehaviour
     private void ContinueAfterResults()
     {
         if (resultsPanel == null || !resultsPanel.IsShowing) return;
+        if (waveController == null || waveController.PostWaveProgress?.Step != PostWaveStep.ResultsPending
+            || !waveController.AcknowledgeWaveResults()) return;
+        WaveUpgradeRecommendation recommendation = resultsPanel.CurrentUpgradeRecommendation;
         resultsPanel.Hide();
+        ShowUpgradeSuggestionOrSkip(recommendation);
+    }
+
+    private void ShowSavedUpgradeSuggestion()
+    {
+        PostWaveProgress progress = waveController?.PostWaveProgress;
+        if (progress?.Step != PostWaveStep.UpgradeSuggestionPending) return;
+        SavedWaveResult saved = waveController.GetSavedWaveResult(progress.CompletionToken);
+        if (saved == null)
+        {
+            Debug.LogError("Pending upgrade suggestion has no saved wave result.", this);
+            return;
+        }
+        ShowUpgradeSuggestionOrSkip(resultsPanel.GetUpgradeRecommendation(saved));
+    }
+
+    private void ShowUpgradeSuggestionOrSkip(WaveUpgradeRecommendation recommendation)
+    {
+        if (waveController?.PostWaveProgress?.Step != PostWaveStep.UpgradeSuggestionPending) return;
+        if (recommendation == null)
+        {
+            if (waveController.AdvancePastUpgradeSuggestion()) ContinuePostWaveAfterUpgrade();
+            return;
+        }
+        HideMenus();
+        upgradeSuggestion.Show(recommendation);
+    }
+
+    private void OpenSuggestedUpgrade()
+    {
+        if (!upgradeSuggestion.IsShowing || waveController?.PostWaveProgress?.Step != PostWaveStep.UpgradeSuggestionPending)
+            return;
+        string buildingKey = upgradeSuggestion.RecommendedBuildingKey;
+        waveController.FocusPostWaveUpgradePurchase(buildingKey);
+        upgradeSuggestion.Hide();
+        OpenWorkersFromView(upgradeSuggestion.gameObject, buildingKey);
+    }
+
+    private void LaterSuggestedUpgrade()
+    {
+        if (!upgradeSuggestion.IsShowing || waveController?.PostWaveProgress?.Step != PostWaveStep.UpgradeSuggestionPending
+            || !waveController.AdvancePastUpgradeSuggestion()) return;
+        upgradeSuggestion.Hide();
+        ContinuePostWaveAfterUpgrade();
+    }
+
+    private void HandleSuggestedUpgradePurchased(BuildingUpgradeInfo purchase)
+    {
+        if (workersMenuPanel.activeSelf && workersReturnPanel == upgradeSuggestion?.gameObject
+            && purchase.BuildingKey == upgradeSuggestion.RecommendedBuildingKey)
+        {
+            PostWaveStep? step = waveController?.PostWaveProgress?.Step;
+            if (step == PostWaveStep.AreaUnlockPending || step == PostWaveStep.FlowCompleted
+                || (step == PostWaveStep.UpgradeSuggestionPending
+                    && waveController.AdvancePastUpgradeSuggestion()))
+                suggestedUpgradePurchased = true;
+        }
+    }
+
+    private void ContinuePostWaveAfterUpgrade()
+    {
+        if (waveController?.PostWaveProgress?.Step == PostWaveStep.AreaUnlockPending)
+        {
+            ShowPendingAreaOffer();
+            return;
+        }
+        FinishPostWaveToHome();
+    }
+
+    private void ShowPendingAreaOffer()
+    {
+        PostWaveProgress progress = waveController?.PostWaveProgress;
+        if (progress?.Step != PostWaveStep.AreaUnlockPending) return;
+        string key = progress.CompletedWaveNumber == 3 ? "POOL"
+            : progress.CompletedWaveNumber == 6 ? "BUNGALOWS" : null;
+        if (key == null)
+        {
+            Debug.LogError("Pending area unlock has no configured milestone area.", this);
+            return;
+        }
+        ResortNeed need = key == "POOL" ? ResortNeed.Relax : ResortNeed.OceanView;
+        if (waveController.IsNeedUnlocked(need))
+        {
+            if (waveController.ResolveAreaUnlock()) FinishPostWaveToHome();
+            return;
+        }
+        automaticAreaOfferOpen = true;
+        buildReturnPanel = null;
+        GetAreaPurchasePanel().BeginPostWaveOffer(key);
+        OpenMenu(buildMenuPanel);
+        string preference = "AreaNoticeShown." + waveController.PlayerId + "." + key;
+        if (PlayerPrefs.GetInt(preference, 0) == 0)
+        {
+            PlayerPrefs.SetInt(preference, 1);
+            PlayerPrefs.Save();
+        }
+        if (unlockNotice != null) unlockNotice.gameObject.SetActive(false);
+    }
+
+    private void HandleAutomaticAreaPurchased(string buildingKey)
+    {
+        PostWaveProgress progress = waveController?.PostWaveProgress;
+        string required = progress?.CompletedWaveNumber == 3 ? "POOL"
+            : progress?.CompletedWaveNumber == 6 ? "BUNGALOWS" : null;
+        if (automaticAreaOfferOpen && buildMenuPanel.activeSelf
+            && progress?.Step == PostWaveStep.AreaUnlockPending && buildingKey == required
+            && waveController.ResolveAreaUnlock())
+            automaticAreaPurchased = true;
+    }
+
+    private void FinishPostWaveToHome()
+    {
+        if (waveController?.PostWaveProgress?.Step != PostWaveStep.FlowCompleted) return;
+        automaticAreaOfferOpen = false;
+        automaticAreaPurchased = false;
+        areaPurchasePanel?.EndPostWaveOffer();
+        buildReturnPanel = null;
+        workersReturnPanel = null;
+        waveController.ClearPostWaveUpgradePurchase();
         CloseAllMenus();
-        waveController?.PrepareNextWave();
+        if (waveController.IsPrototypeComplete) ShowPrototypeCompletion();
+        else waveController.PrepareNextWave();
+    }
+
+    private void ShowPrototypeCompletion()
+    {
+        if (waveController == null || !waveController.IsPrototypeComplete) return;
+        HideMenus();
+        FindAnyObjectByType<TopBarDatabaseUI>()?.ClearWaveRewardFeedback();
+        FindAnyObjectByType<GuestWaveUI>()?.ClearWaveResultFeedback();
+        prototypeCompletion.Show();
+    }
+
+    private void ReturnFromPrototypeCompletion()
+    {
+        if (waveController == null || !waveController.IsPrototypeComplete) return;
+        if (!waveController.IsPrototypeCompletionAcknowledged
+            && !waveController.AcknowledgePrototypeCompletion()
+            && !waveController.IsPrototypeCompletionAcknowledged) return;
+        prototypeCompletion.Hide();
+        CloseAllMenus();
     }
 }

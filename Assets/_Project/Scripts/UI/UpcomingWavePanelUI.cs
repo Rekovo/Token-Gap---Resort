@@ -217,7 +217,7 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
         label.fontSizeMin = Mathf.Max(16f, fontSize - 3f);
         label.fontSizeMax = fontSize;
         label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
         return label;
     }
 

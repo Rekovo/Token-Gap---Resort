@@ -13,6 +13,7 @@ public sealed class AreaPurchasePanel : MonoBehaviour
     private GuestWaveController controller;
     private Action later;
     private string selected = Pool;
+    private string postWaveKey;
     private bool purchasing;
     private Button poolTab, bungalowsTab, purchase;
     private Image accent;
@@ -29,8 +30,21 @@ public sealed class AreaPurchasePanel : MonoBehaviour
 
     public void Focus(string key)
     {
+        if (postWaveKey != null && key != postWaveKey) return;
         if (key == Pool || key == Bungalows) selected = key;
         if (feedback != null) feedback.text = string.Empty;
+        Refresh();
+    }
+
+    public void BeginPostWaveOffer(string key)
+    {
+        postWaveKey = key;
+        Focus(key);
+    }
+
+    public void EndPostWaveOffer()
+    {
+        postWaveKey = null;
         Refresh();
     }
 
@@ -140,7 +154,7 @@ public sealed class AreaPurchasePanel : MonoBehaviour
         label.enableAutoSizing = true;
         label.fontSizeMin = Mathf.Max(17f, sizeInPoints - 3f);
         label.fontSizeMax = sizeInPoints;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
         label.textWrappingMode = TextWrappingModes.NoWrap;
         label.color = Color.white;
         return label;
@@ -174,6 +188,8 @@ public sealed class AreaPurchasePanel : MonoBehaviour
             : new Color(0.13f, 0.31f, 0.28f);
         bungalowsTab.GetComponent<Image>().color = isPool ? new Color(0.28f, 0.25f, 0.24f)
             : new Color(0.53f, 0.37f, 0.22f);
+        poolTab.interactable = postWaveKey == null || postWaveKey == Pool;
+        bungalowsTab.interactable = postWaveKey == null || postWaveKey == Bungalows;
         TMP_Text poolLabel = poolTab.GetComponentInChildren<TMP_Text>();
         TMP_Text bungalowsLabel = bungalowsTab.GetComponentInChildren<TMP_Text>();
         poolLabel.fontStyle = isPool ? FontStyles.Bold : FontStyles.Normal;

@@ -253,14 +253,14 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         TMP_Text name = WaveNeedRowUI.CreateText("SourceName", rect, new Vector2(-60f, 13f),
             new Vector2(460f, 26f), 23f, TextAlignmentOptions.MidlineLeft);
         name.textWrappingMode = TextWrappingModes.NoWrap;
-        name.overflowMode = TextOverflowModes.Ellipsis;
+        name.overflowMode = TextOverflowModes.Truncate;
         TMP_Text detail = WaveNeedRowUI.CreateText("SourceDetails", rect, new Vector2(-60f, -14f),
             new Vector2(460f, 23f), 18f, TextAlignmentOptions.MidlineLeft);
         detail.enableAutoSizing = true;
         detail.fontSizeMin = 16f;
         detail.fontSizeMax = 18f;
         detail.textWrappingMode = TextWrappingModes.NoWrap;
-        detail.overflowMode = TextOverflowModes.Ellipsis;
+        detail.overflowMode = TextOverflowModes.Truncate;
         TMP_Text action = WaveNeedRowUI.CreateText("SourceAction", rect, new Vector2(300f, 0f),
             new Vector2(180f, 34f), 20f, TextAlignmentOptions.Center);
 
@@ -304,7 +304,8 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         bool targetIsUnstaffed = destination != null && !destination.HasWorker;
         bool transferPhase = controller.CurrentState == GuestWaveState.Ready
             || controller.CurrentState == GuestWaveState.Active
-            || controller.CurrentState == GuestWaveState.Resolving;
+            || controller.CurrentState == GuestWaveState.Resolving
+            || controller.IsPrototypeComplete;
         bool upgradePhase = controller.CurrentState == GuestWaveState.Ready
             || controller.CurrentState == GuestWaveState.Completed;
         bool consistent = !duplicateBuilding && unstaffedCount == 1;
@@ -640,7 +641,8 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         BuildingSlot source = FindAvailable(selectedSourceNeed.Value);
         bool allowed = controller.CurrentState == GuestWaveState.Ready
             || controller.CurrentState == GuestWaveState.Active
-            || controller.CurrentState == GuestWaveState.Resolving;
+            || controller.CurrentState == GuestWaveState.Resolving
+            || controller.IsPrototypeComplete;
         int unstaffedCount = 0;
         foreach (BuildingSlot building in available) if (!building.HasWorker) unstaffedCount++;
         if (duplicateBuilding || unstaffedCount != 1 || !allowed || target == null || target.HasWorker
@@ -819,7 +821,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         label.fontSizeMax = label.fontSize;
         label.enableAutoSizing = true;
         label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
     }
 
     private static void Place(RectTransform rect, Vector2 position, Vector2 size)

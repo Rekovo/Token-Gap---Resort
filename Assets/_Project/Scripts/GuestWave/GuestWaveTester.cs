@@ -30,9 +30,9 @@ public class GuestWaveTester : MonoBehaviour
 
     private void Update()
     {
+#if UNITY_EDITOR
         if (Keyboard.current == null || controller == null) return;
 
-#if UNITY_EDITOR
         if (Keyboard.current.f2Key.wasPressedThisFrame)
             showDebugOverlay = !showDebugOverlay;
 
@@ -50,7 +50,6 @@ public class GuestWaveTester : MonoBehaviour
 
         if (Keyboard.current.pKey.wasPressedThisFrame)
             TryTestPoolPurchase();
-#endif
 
         // Start a wave with 5 guests
         if (Keyboard.current.digit1Key.wasPressedThisFrame)
@@ -91,6 +90,7 @@ public class GuestWaveTester : MonoBehaviour
         {
             controller.ResumeWave();
         }
+#endif
     }
 
 #if UNITY_EDITOR
