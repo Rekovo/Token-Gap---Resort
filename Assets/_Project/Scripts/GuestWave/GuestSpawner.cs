@@ -24,7 +24,8 @@ public sealed class GuestSpawner : MonoBehaviour
 
     private readonly List<GuestMovement> spawnedGuests = new List<GuestMovement>();
     private GuestMovement[] guestsByIndex = Array.Empty<GuestMovement>();
-    private Dictionary<ResortNeed, Transform> needDestinations = new Dictionary<ResortNeed, Transform>();
+    private Dictionary<ResortNeed, BuildingSlot> needDestinations = new();
+    private GuestPaths paths;
     private readonly Queue<PendingVisit> pendingVisits = new Queue<PendingVisit>();
     private readonly HashSet<long> routedNeedUnits = new HashSet<long>();
     private int targetGuestCount;
@@ -70,6 +71,21 @@ public sealed class GuestSpawner : MonoBehaviour
         DispatchPendingVisits();
     }
 
+    private void LateUpdate()
+    {
+        if (waveController == null || waveController.CurrentState == GuestWaveState.Paused) return;
+        // Move everyone on the same small time steps so even a slow frame can't
+        // take a walker from one side of another guest to the other.
+        float remaining = Time.deltaTime;
+        while (remaining > 0f)
+        {
+            float step = Mathf.Min(remaining, .025f);
+            foreach (var guest in spawnedGuests)
+                guest.Walk(step, spawnedGuests);
+            remaining -= step;
+        }
+    }
+
     private void HandleWaveStarted(int guestCount)
     {
         ClearSpawnedGuests();
@@ -93,6 +109,7 @@ public sealed class GuestSpawner : MonoBehaviour
             return;
         }
 
+        paths = new GuestPaths(spawnPoint.position, needDestinations);
         guestsByIndex = new GuestMovement[targetGuestCount];
         nextVisualRecipient = 0;
 
@@ -163,6 +180,7 @@ public sealed class GuestSpawner : MonoBehaviour
         }
 
         movement.BeginWave(entrancePosition, waveController, savedVariant);
+        movement.SetPaths(paths);
         movement.StartedWalking += HandleGuestStartedWalking;
         movement.ReturnedToEntrance += HandleGuestReturned;
         spawnedGuests.Add(movement);
@@ -190,12 +208,7 @@ public sealed class GuestSpawner : MonoBehaviour
             int guestIndex = FindNextVisualRecipient();
             if (guestIndex < 0) return;
             PendingVisit visit = pendingVisits.Dequeue();
-            Transform building = needDestinations[visit.Need];
-            int guestSlot = guestIndex % 8;
-            float angle = (guestSlot * 45f + visit.UnitIndex * 17f) * Mathf.Deg2Rad;
-            Vector3 offset = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle))
-                * (0.45f + (guestSlot / 4) * 0.3f);
-            guestsByIndex[guestIndex].QueueVisit(visit.Need, visit.UnitIndex, building.position + offset);
+            guestsByIndex[guestIndex].QueueVisit(visit.Need, visit.UnitIndex, paths.Entrance(visit.Need));
         }
     }
 
@@ -212,9 +225,9 @@ public sealed class GuestSpawner : MonoBehaviour
         return -1;
     }
 
-    private Dictionary<ResortNeed, Transform> ResolveNeedDestinations()
+    private Dictionary<ResortNeed, BuildingSlot> ResolveNeedDestinations()
     {
-        Dictionary<ResortNeed, Transform> resolved = new Dictionary<ResortNeed, Transform>();
+        var resolved = new Dictionary<ResortNeed, BuildingSlot>();
         BuildingSlot[] slots = FindObjectsByType<BuildingSlot>();
         WaveDefinition definition = waveController.CurrentWaveDefinition;
         if (definition == null || definition.Demands == null) return resolved;
@@ -228,7 +241,7 @@ public sealed class GuestSpawner : MonoBehaviour
                 if (slot == null) continue;
                 if (MatchesBuilding(slot.BuildingKey, expectedKey) || MatchesBuilding(slot.gameObject.name, expectedKey))
                 {
-                    resolved[demand.need] = slot.transform;
+                    resolved[demand.need] = slot;
                     break;
                 }
             }
