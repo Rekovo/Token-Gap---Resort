@@ -6,6 +6,7 @@ using UnityEngine.UI;
 public class TopBarDatabaseUI : MonoBehaviour
 {
     private static readonly Color ResortValueColor = new Color(1f, 0.83f, 0.43f);
+    private static readonly Color ReadyStatusColor = new Color32(210, 242, 226, 255);
 
     [SerializeField] private TMP_Text resortValueText;
     [SerializeField] private TMP_Text moneyText;
@@ -26,7 +27,7 @@ public class TopBarDatabaseUI : MonoBehaviour
         if (resortValueText != null) resortValueText.color = ResortValueColor;
         ConfigureLabel(moneyText, 300f, 34f, 22f);
         if (moneyText != null) moneyText.richText = true;
-        ConfigureLabel(guestsText, 260f, 32f, 21f);
+        ConfigureLabel(guestsText, 430f, 28f, 21f);
 
         if (energyText == null && moneyText != null)
         {
@@ -81,6 +82,7 @@ public class TopBarDatabaseUI : MonoBehaviour
             waveController.OnWaveResult += HandleWaveResult;
             waveController.OnWaveStarted += HandleWaveStarted;
             waveController.OnWaveStateChanged += HandleWaveStateChanged;
+            waveController.OnPostWaveProgressChanged += HandlePostWaveProgressChanged;
             waveController.OnGuestCountChanged += HandleGuestCountChanged;
             waveController.OnCurrencyChanged += UpdateMoney;
             waveController.OnResortValueChanged += HandleResortValueChanged;
@@ -99,6 +101,7 @@ public class TopBarDatabaseUI : MonoBehaviour
             waveController.OnWaveResult -= HandleWaveResult;
             waveController.OnWaveStarted -= HandleWaveStarted;
             waveController.OnWaveStateChanged -= HandleWaveStateChanged;
+            waveController.OnPostWaveProgressChanged -= HandlePostWaveProgressChanged;
             waveController.OnGuestCountChanged -= HandleGuestCountChanged;
             waveController.OnCurrencyChanged -= UpdateMoney;
             waveController.OnResortValueChanged -= HandleResortValueChanged;
@@ -130,8 +133,9 @@ public class TopBarDatabaseUI : MonoBehaviour
         UpdateMoney();
     }
 
-    private void HandleWaveStateChanged(GuestWaveState _) => UpdateGuests();
-    private void HandleGuestCountChanged(int _, int __) => UpdateGuests();
+    private void HandleWaveStateChanged(GuestWaveState _) => UpdateResortStatus();
+    private void HandlePostWaveProgressChanged(PostWaveProgress _) => UpdateResortStatus();
+    private void HandleGuestCountChanged(int _, int __) => UpdateResortStatus();
 
     private void RefreshBalances()
     {
@@ -151,7 +155,7 @@ public class TopBarDatabaseUI : MonoBehaviour
             moneyText.text = balance;
         }
         if (energyText != null) energyText.text = "Energy: " + waveController.CurrentEnergy.ToString("N0");
-        UpdateGuests();
+        UpdateResortStatus();
     }
 
     private void HandleResortValueChanged(int value) => UpdateResortValue(value, true);
@@ -186,10 +190,32 @@ public class TopBarDatabaseUI : MonoBehaviour
         resortValuePulse = null;
     }
 
-    private void UpdateGuests()
+    private void UpdateResortStatus()
     {
-        if (guestsText != null && waveController != null)
-            guestsText.text = $"Guests: {waveController.GuestsArrived}/{waveController.TotalGuests}";
+        if (guestsText == null || waveController == null) return;
+
+        if (!string.IsNullOrEmpty(waveController.SaveLoadError))
+        {
+            guestsText.text = "Save unavailable";
+            guestsText.color = WaveNeedRowUI.ButtonGold;
+            return;
+        }
+
+        string guestCount = $"{waveController.GuestsArrived}/{waveController.TotalGuests} guests";
+        GuestWaveState state = waveController.CurrentState;
+        bool ready = state == GuestWaveState.Ready && waveController.CurrentWaveDefinition != null
+            && waveController.NextAvailableWaveNumber > 0;
+        guestsText.color = ready ? ReadyStatusColor : Color.white;
+        guestsText.text = state switch
+        {
+            GuestWaveState.Ready when ready => "Ready for Guests",
+            GuestWaveState.Active => $"Wave in progress  ·  {guestCount}",
+            GuestWaveState.Resolving => $"Finishing wave  ·  {guestCount}",
+            GuestWaveState.Paused => $"Wave paused  ·  {guestCount}",
+            _ when waveController.IsPrototypeComplete => "All waves complete",
+            GuestWaveState.Completed => "Wave complete",
+            _ => "Waiting for next wave"
+        };
     }
 
     private void OnDestroy()

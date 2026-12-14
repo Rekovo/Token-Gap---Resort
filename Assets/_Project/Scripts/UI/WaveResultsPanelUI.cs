@@ -67,6 +67,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
     private TMP_Text satisfactionText;
     private TMP_Text coinsText;
     private TMP_Text energyText;
+    private TMP_Text reputationText;
     private TMP_Text guestsText;
     private TMP_Text needUnitsText;
     private TMP_Text summaryText;
@@ -92,6 +93,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         double satisfaction = saved?.Satisfaction ?? live.Satisfaction;
         int coins = saved?.Coins ?? live.Coins;
         int energy = saved?.Energy ?? live.Energy;
+        int reputation = saved?.Reputation ?? live.Reputation;
         int completed = saved?.CompletedNeedUnits ?? live.CompletedNeedUnits;
         int total = saved?.TotalNeedUnits ?? live.TotalNeedUnits;
         int guests = saved?.VisualGuestCount ?? live.VisualGuestCount;
@@ -108,6 +110,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         satisfactionText.text = "SATISFACTION  " + (satisfaction * 100d).ToString("0.#") + "%";
         coinsText.text = "+" + coins + " COINS";
         energyText.text = "+" + energy + " ENERGY";
+        reputationText.text = $"+{reputation:N0} REPUTATION";
         guestsText.text = hasCompletedGuestCount
             ? "Guests arrived: " + controller.GuestsArrived + "/" + guests
             : "Visual guests: " + guests;
@@ -271,14 +274,18 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
             new Vector2(920f, 28f), 25f, new Color(1f, 0.82f, 0.43f));
         satisfactionText = Text("Satisfaction", contentRect, new Vector2(0f, 214f), new Vector2(920f, 34f),
             30f, Color.white);
-        RectTransform coinCard = CreateImage("CoinReward", contentRect, new Vector2(-230f, 155f),
-            new Vector2(440f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
-        coinsText = Text("CoinsEarned", coinCard, Vector2.zero, new Vector2(410f, 52f),
-            31f, new Color(1f, 0.85f, 0.52f));
-        RectTransform energyCard = CreateImage("EnergyReward", contentRect, new Vector2(230f, 155f),
-            new Vector2(440f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
-        energyText = Text("EnergyEarned", energyCard, Vector2.zero, new Vector2(410f, 52f),
-            31f, new Color(0.75f, 0.94f, 0.84f));
+        RectTransform coinCard = CreateImage("CoinReward", contentRect, new Vector2(-310f, 155f),
+            new Vector2(300f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
+        coinsText = Text("CoinsEarned", coinCard, Vector2.zero, new Vector2(280f, 52f),
+            27f, new Color(1f, 0.85f, 0.52f));
+        RectTransform energyCard = CreateImage("EnergyReward", contentRect, new Vector2(0f, 155f),
+            new Vector2(300f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
+        energyText = Text("EnergyEarned", energyCard, Vector2.zero, new Vector2(280f, 52f),
+            27f, new Color(0.75f, 0.94f, 0.84f));
+        RectTransform reputationCard = CreateImage("ReputationReward", contentRect, new Vector2(310f, 155f),
+            new Vector2(300f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
+        reputationText = Text("ReputationEarned", reputationCard, Vector2.zero, new Vector2(280f, 52f),
+            27f, new Color(0.79f, 0.91f, 1f));
         guestsText = Text("GuestCount", contentRect, new Vector2(-230f, 90f),
             new Vector2(440f, 30f), 22f, Color.white);
         needUnitsText = Text("NeedUnitCount", contentRect, new Vector2(230f, 90f),

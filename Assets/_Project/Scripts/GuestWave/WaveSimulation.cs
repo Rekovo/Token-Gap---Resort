@@ -72,6 +72,8 @@ public readonly struct WaveNeedPerformance
 
 public sealed class WaveCompletionResult
 {
+    internal const int ReputationPerWave = 100;
+
     public int WaveNumber { get; }
     public string CompletionToken { get; }
     public float Satisfaction { get; }
@@ -79,6 +81,7 @@ public sealed class WaveCompletionResult
     public bool PerfectStay => Rating == 6;
     public int Coins { get; }
     public int Energy { get; }
+    public int Reputation => ReputationPerWave;
     public int TotalNeedUnits { get; }
     public int CompletedNeedUnits { get; }
     public int VisualGuestCount { get; }

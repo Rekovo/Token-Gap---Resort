@@ -176,7 +176,8 @@ public sealed class AreaPurchasePanel : MonoBehaviour
         bool owned = controller.IsNeedUnlocked(need);
         bool eligible = controller.IsAreaEligible(selected);
         int cost = controller.GetBuildingUnlockCost(selected);
-        int milestone = controller.GetAreaUnlockWave(selected);
+        int reputation = controller.CurrentReputation;
+        int requiredReputation = controller.GetAreaReputationThreshold(selected);
         Color tint = isPool ? PoolAccent : BungalowsAccent;
         accent.color = tint;
         poolUnderline.color = PoolAccent;
@@ -199,7 +200,8 @@ public sealed class AreaPurchasePanel : MonoBehaviour
         title.text = (isPool ? "POOL" : "BUNGALOWS") + (owned ? "  •  PURCHASED"
             : eligible ? "  •  AVAILABLE" : "  •  LOCKED");
         title.color = owned ? new Color(0.62f, 0.91f, 0.68f) : eligible ? tint : Color.white;
-        requirement.text = $"Unlock: complete Wave {milestone}";
+        requirement.text = $"Reputation: {reputation:N0} / {requiredReputation:N0}";
+        requirement.color = eligible || owned ? tint : Color.white;
         price.text = $"Cost: {cost:N0} Coins";
         price.color = tint;
         priceBackground.color = isPool ? new Color(0.14f, 0.35f, 0.29f, 0.98f)
@@ -207,8 +209,8 @@ public sealed class AreaPurchasePanel : MonoBehaviour
         service.text = "New service: " + WaveNeedPresentation.NameFor(need);
         worker.text = "+1 Worker on purchase";
         int missing = Mathf.Max(0, cost - controller.CurrentCoins);
-        shortfall.text = owned ? "Area open" : !eligible ? $"Complete Wave {milestone} to unlock"
-            : missing > 0 ? $"Missing: {missing:N0} Coins" : "Ready to purchase";
+        shortfall.text = owned ? "Area open" : !eligible ? $"Earn {requiredReputation - reputation:N0} more Reputation"
+            : missing > 0 ? $"Missing: {missing:N0} Coins" : "Ready to purchase. Reputation is kept.";
         shortfall.color = missing > 0 && eligible ? BungalowsAccent : tint;
         purchase.interactable = !purchasing && !owned && controller.CanPurchaseArea(selected);
         purchase.GetComponentInChildren<TMP_Text>().text = owned ? "PURCHASED" : "PURCHASE";

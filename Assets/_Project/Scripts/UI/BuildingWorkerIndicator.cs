@@ -77,6 +77,7 @@ public class BuildingWorkerIndicator : MonoBehaviour
             controller.OnBuildingUpgraded += HandleBuildingUpgraded;
             controller.OnServicePerformanceChanged += HandlePerformanceChanged;
             controller.OnBuildingPurchased += HandleAreaPurchased;
+            controller.OnCurrencyChanged += RefreshAreaState;
         }
         // All BuildingSlot.Start calls finish before the first delayed refresh.
         yield return null;
@@ -95,6 +96,7 @@ public class BuildingWorkerIndicator : MonoBehaviour
         controller.OnBuildingUpgraded -= HandleBuildingUpgraded;
         controller.OnServicePerformanceChanged -= HandlePerformanceChanged;
         controller.OnBuildingPurchased -= HandleAreaPurchased;
+        controller.OnCurrencyChanged -= RefreshAreaState;
     }
 
     private void LateUpdate()
@@ -351,8 +353,8 @@ public class BuildingWorkerIndicator : MonoBehaviour
             ((RectTransform)areaStateBadge.transform).sizeDelta = new Vector2(38f, 40f);
             areaStateBackground.color = new Color(0.25f, 0.29f, 0.30f, 0.91f);
             string title = building.BuildingKey == "POOL" ? "Pool" : "Bungalows";
-            areaRequirementText.text = title + "\nUnlocks after Wave "
-                + controller.GetAreaUnlockWave(building.BuildingKey);
+            int threshold = controller.GetAreaReputationThreshold(building.BuildingKey);
+            areaRequirementText.text = $"{title}\nReputation {controller.CurrentReputation:N0} / {threshold:N0}";
             areaRequirementText.color = new Color(0.89f, 0.93f, 0.90f);
             areaRequirementHint.SetActive(areaRequirementVisible);
         }

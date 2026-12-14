@@ -6,6 +6,7 @@ using UnityEngine;
 
 public class ResortDatabase : IDisposable
 {
+    public const string ReputationCurrency = "REPUTATION";
     private readonly SQLiteConnection db;
     internal static string RegularSavePath => Path.Combine(Application.persistentDataPath, "ResortEmpire.db");
 
@@ -42,6 +43,8 @@ public class ResortDatabase : IDisposable
         using var fresh = new ResortDatabase(":memory:");
         fresh.CreateNewPlayer(playerId, startingCoins);
         fresh.db.Execute("UPDATE PLAYER SET highest_wave_completed = ? WHERE player_id = ?", nextWave - 1, playerId);
+        fresh.AddCurrency(playerId, ReputationCurrency, (nextWave - 1) * WaveCompletionResult.ReputationPerWave,
+            "TEST_PROGRESS_PRESET");
         fresh.db.Backup(path);
     }
 #endif
@@ -185,6 +188,24 @@ public class ResortDatabase : IDisposable
                     SELECT 1 FROM POST_WAVE_PROGRESS p WHERE p.player_id = PLAYER.player_id
                     AND p.step BETWEEN 1 AND 3)"
         },
+        new[] {
+            "ALTER TABLE BUILDING_DEFINITION ADD COLUMN reputation_required INTEGER NOT NULL DEFAULT 0 CHECK (reputation_required >= 0)",
+            "UPDATE BUILDING_DEFINITION SET reputation_required = 300 WHERE building_key = 'POOL'",
+            "UPDATE BUILDING_DEFINITION SET reputation_required = 600 WHERE building_key = 'BUNGALOWS'",
+            "ALTER TABLE WAVE_RUN ADD COLUMN reputation_awarded INTEGER NOT NULL DEFAULT 0 CHECK (reputation_awarded >= 0)",
+            "UPDATE WAVE_RUN SET reputation_awarded = 100 WHERE progression_reward = 1",
+            "INSERT OR IGNORE INTO CURRENCY_BALANCE SELECT player_id, 'REPUTATION', 0 FROM PLAYER",
+            // Preserve the unlock progress of existing saves, including legacy saves without wave records.
+            @"INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, created_at)
+                SELECT p.player_id, 'REPUTATION', MIN(p.highest_wave_completed, 8) * 100 - c.amount,
+                    'REPUTATION_MIGRATION', CAST(strftime('%s', 'now') AS INTEGER)
+                FROM PLAYER p JOIN CURRENCY_BALANCE c ON c.player_id = p.player_id AND c.currency_code = 'REPUTATION'
+                WHERE MIN(p.highest_wave_completed, 8) * 100 > c.amount",
+            @"UPDATE CURRENCY_BALANCE SET amount = MAX(amount,
+                (SELECT MIN(highest_wave_completed, 8) * 100 FROM PLAYER
+                    WHERE player_id = CURRENCY_BALANCE.player_id))
+                WHERE currency_code = 'REPUTATION'"
+        },
     };
 
     private void Migrate()
@@ -214,6 +235,7 @@ public class ResortDatabase : IDisposable
                        playerId, startingCoins);
             db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE VALUES (?, 'ENERGY', ?)",
                        playerId, startingEnergy);
+            db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE VALUES (?, ?, 0)", playerId, ReputationCurrency);
             db.Execute(@"INSERT OR IGNORE INTO BUILDING_STATE
                 (player_id, building_key, need_key, is_unlocked, level, workers_assigned, worker_slots)
                 SELECT ?, building_key, need_key, CASE WHEN unlock_wave = 1 THEN 1 ELSE 0 END,
@@ -241,7 +263,7 @@ public class ResortDatabase : IDisposable
                 OR s.need_key IS NULL OR s.need_key <> d.need_key") != 0
             || db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM PLAYER p WHERE
                 (SELECT COUNT(*) FROM CURRENCY_BALANCE c WHERE c.player_id = p.player_id
-                    AND c.currency_code IN ('COINS','ENERGY')) <> 2
+                    AND c.currency_code IN ('COINS','ENERGY','REPUTATION')) <> 3
                 OR (SELECT COUNT(*) FROM BUILDING_STATE s WHERE s.player_id = p.player_id)
                     <> (SELECT COUNT(*) FROM BUILDING_DEFINITION)
                 OR (SELECT SUM(s.workers_assigned) FROM BUILDING_STATE s WHERE s.player_id = p.player_id)
@@ -377,6 +399,7 @@ public class ResortDatabase : IDisposable
             if (checkpoint != null) SaveWaveCheckpoint(playerId, checkpoint);
             return true;
         }
+        if (currencyCode == ReputationCurrency) return false;
         bool spent = false;
         db.RunInTransaction(() =>
         {
@@ -394,14 +417,20 @@ public class ResortDatabase : IDisposable
     public void AddCurrency(string playerId, string currencyCode, int amount, string reason, long? waveRunId = null)
     {
         if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
-        db.RunInTransaction(() =>
-        {
-            db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE (player_id, currency_code, amount) VALUES (?, ?, 0)", playerId, currencyCode);
-            db.Execute("UPDATE CURRENCY_BALANCE SET amount = amount + ? WHERE player_id = ? AND currency_code = ?", amount, playerId, currencyCode);
-            if (amount > 0)
-                db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, wave_run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    playerId, currencyCode, amount, reason, waveRunId, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        });
+        db.RunInTransaction(() => CreditCurrency(playerId, currencyCode, amount, reason,
+            waveRunId, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
+
+    private void CreditCurrency(string playerId, string currencyCode, int amount, string reason, long? waveRunId, long now)
+    {
+        db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE (player_id, currency_code, amount) VALUES (?, ?, 0)", playerId, currencyCode);
+        if (amount == 0) return;
+        if (GetCurrencyAmount(playerId, currencyCode) > int.MaxValue - amount)
+            throw new OverflowException("Reward exceeds the supported currency balance.");
+
+        db.Execute("UPDATE CURRENCY_BALANCE SET amount = amount + ? WHERE player_id = ? AND currency_code = ?", amount, playerId, currencyCode);
+        db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, wave_run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            playerId, currencyCode, amount, reason, waveRunId, now);
     }
 
     /// <summary>
@@ -440,12 +469,12 @@ public class ResortDatabase : IDisposable
             int inserted = db.Execute(@"INSERT OR IGNORE INTO WAVE_RUN
                 (player_id, wave_number, status, arrival_closed, rating, satisfaction_pct,
                  coins_awarded, energy_awarded, completion_token, started_at, completed_at,
-                 total_need_units, completed_need_units, visual_guest_count, progression_reward)
-                VALUES (?, ?, 'COMPLETE', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                 total_need_units, completed_need_units, visual_guest_count, reputation_awarded, progression_reward)
+                VALUES (?, ?, 'COMPLETE', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
                 playerId, result.WaveNumber, result.Rating, result.Satisfaction * 100f,
                 result.Coins, result.Energy, result.CompletionToken, result.StartedAtUnixSeconds,
                 result.CompletedAtUnixSeconds, result.TotalNeedUnits, result.CompletedNeedUnits,
-                result.VisualGuestCount);
+                result.VisualGuestCount, result.Reputation);
             if (inserted != 1) throw new InvalidOperationException("Completed wave could not be saved.");
 
             long waveRunId = db.ExecuteScalar<long>("SELECT last_insert_rowid();");
@@ -464,23 +493,10 @@ public class ResortDatabase : IDisposable
                 wave_number = excluded.wave_number, completion_token = excluded.completion_token,
                 step = excluded.step", playerId, result.WaveNumber, result.CompletionToken,
                 (int)PostWaveStep.ResultsPending);
-            db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE (player_id, currency_code, amount) VALUES (?, 'COINS', 0)", playerId);
-            db.Execute("INSERT OR IGNORE INTO CURRENCY_BALANCE (player_id, currency_code, amount) VALUES (?, 'ENERGY', 0)", playerId);
-            if (GetCurrencyAmount(playerId, "COINS") > int.MaxValue - result.Coins
-                || GetCurrencyAmount(playerId, "ENERGY") > int.MaxValue - result.Energy)
-                throw new OverflowException("Wave rewards exceed the supported currency balance.");
-
-            if (result.Coins > 0)
-            {
-                db.Execute("UPDATE CURRENCY_BALANCE SET amount = amount + ? WHERE player_id = ? AND currency_code = 'COINS'", result.Coins, playerId);
-                db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, wave_run_id, created_at) VALUES (?, 'COINS', ?, 'WAVE_REWARD', ?, ?)", playerId, result.Coins, waveRunId, result.CompletedAtUnixSeconds);
-            }
-
-            if (result.Energy > 0)
-            {
-                db.Execute("UPDATE CURRENCY_BALANCE SET amount = amount + ? WHERE player_id = ? AND currency_code = 'ENERGY'", result.Energy, playerId);
-                db.Execute("INSERT INTO CURRENCY_LEDGER (player_id, currency_code, delta, reason, wave_run_id, created_at) VALUES (?, 'ENERGY', ?, 'WAVE_ENERGY_REWARD', ?, ?)", playerId, result.Energy, waveRunId, result.CompletedAtUnixSeconds);
-            }
+            CreditCurrency(playerId, "COINS", result.Coins, "WAVE_REWARD", waveRunId, result.CompletedAtUnixSeconds);
+            CreditCurrency(playerId, "ENERGY", result.Energy, "WAVE_ENERGY_REWARD", waveRunId, result.CompletedAtUnixSeconds);
+            CreditCurrency(playerId, ReputationCurrency, result.Reputation, "WAVE_REPUTATION_REWARD", waveRunId,
+                result.CompletedAtUnixSeconds);
 
             recorded = true;
         });
@@ -535,7 +551,7 @@ public class ResortDatabase : IDisposable
     {
         if (string.IsNullOrWhiteSpace(completionToken)) return null;
         var runs = db.Query<WaveRunResultRow>(@"SELECT wave_run_id, wave_number, completion_token,
-            satisfaction_pct, rating, coins_awarded, energy_awarded, started_at, completed_at,
+            satisfaction_pct, rating, coins_awarded, energy_awarded, reputation_awarded, started_at, completed_at,
             total_need_units, completed_need_units, visual_guest_count
             FROM WAVE_RUN WHERE player_id = ? AND completion_token = ? AND status = 'COMPLETE'",
             playerId, completionToken);
@@ -545,7 +561,7 @@ public class ResortDatabase : IDisposable
     public SavedWaveResult GetLatestCompletedWaveResult(string playerId)
     {
         var runs = db.Query<WaveRunResultRow>(@"SELECT wave_run_id, wave_number, completion_token,
-            satisfaction_pct, rating, coins_awarded, energy_awarded, started_at, completed_at,
+            satisfaction_pct, rating, coins_awarded, energy_awarded, reputation_awarded, started_at, completed_at,
             total_need_units, completed_need_units, visual_guest_count
             FROM WAVE_RUN WHERE player_id = ? AND status = 'COMPLETE'
             ORDER BY completed_at DESC, wave_run_id DESC LIMIT 1", playerId);
@@ -584,18 +600,17 @@ public class ResortDatabase : IDisposable
         return moved;
     }
 
-    // Eligibility is independent of the current balance. The Build panel can show an
-    // available area while the player saves up, including after a later wave.
-    public int GetAreaUnlockWave(string buildingKey) => db.ExecuteScalar<int>(
-        "SELECT unlock_wave FROM BUILDING_DEFINITION WHERE building_key = ?", buildingKey);
+    // Reputation makes the area eligible. Coins are charged only when it is purchased.
+    public int GetAreaReputationThreshold(string buildingKey) => db.ExecuteScalar<int>(
+        "SELECT reputation_required FROM BUILDING_DEFINITION WHERE building_key = ?", buildingKey);
 
     public bool IsAreaEligible(string playerId, string buildingKey) =>
         db.ExecuteScalar<int>(@"SELECT COUNT(*) FROM BUILDING_STATE s
             JOIN BUILDING_DEFINITION d ON d.building_key = s.building_key
-            JOIN PLAYER p ON p.player_id = s.player_id
+            JOIN CURRENCY_BALANCE c ON c.player_id = s.player_id AND c.currency_code = ?
             WHERE s.player_id = ? AND s.building_key = ? AND s.is_unlocked = 0
-              AND d.unlock_wave > 1 AND p.highest_wave_completed >= d.unlock_wave",
-            playerId, buildingKey) == 1;
+              AND d.reputation_required > 0 AND c.amount >= d.reputation_required",
+            ReputationCurrency, playerId, buildingKey) == 1;
 
     /// <summary>Purchases an unlocked-by-progression service and places its new Worker atomically.</summary>
     public bool TryUnlockBuilding(string playerId, string buildingKey, int coinCost, int resortValueGain = 0)
@@ -776,6 +791,7 @@ public sealed class WaveRunResultRow
     public int? rating { get; set; }
     public int? coins_awarded { get; set; }
     public int? energy_awarded { get; set; }
+    public int reputation_awarded { get; set; }
     public long started_at { get; set; }
     public long? completed_at { get; set; }
     public int? total_need_units { get; set; }
@@ -819,6 +835,7 @@ public sealed class SavedWaveResult
     public bool PerfectStay => Rating == 6;
     public int? Coins { get; }
     public int? Energy { get; }
+    public int Reputation { get; }
     public int? TotalNeedUnits { get; }
     public int? CompletedNeedUnits { get; }
     public int? VisualGuestCount { get; }
@@ -835,6 +852,7 @@ public sealed class SavedWaveResult
         Rating = row.rating;
         Coins = row.coins_awarded;
         Energy = row.energy_awarded;
+        Reputation = row.reputation_awarded;
         TotalNeedUnits = row.total_need_units;
         CompletedNeedUnits = row.completed_need_units;
         VisualGuestCount = row.visual_guest_count;

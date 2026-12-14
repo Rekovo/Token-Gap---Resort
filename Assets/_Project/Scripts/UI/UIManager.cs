@@ -56,13 +56,13 @@ public class UIManager : MonoBehaviour
         workerManagement = workersMenuPanel.GetComponent<WorkerManagementPanelUI>();
         if (workerManagement == null) workerManagement = workersMenuPanel.AddComponent<WorkerManagementPanelUI>();
         waveController = FindAnyObjectByType<GuestWaveController>();
-        workerManagement.Initialize(waveController);
+        waveNeeds = guestsMenuPanel.GetComponent<WaveNeedsPanelUI>();
+        workerManagement.Initialize(waveController, waveNeeds);
         workerPanelRect = (RectTransform)workersMenuPanel.transform;
         menuCanvasRect = (RectTransform)workerPanelRect.parent;
         workerPanelPosition = workerPanelRect.anchoredPosition;
         workerPanelScale = workerPanelRect.localScale;
 
-        waveNeeds = guestsMenuPanel.GetComponent<WaveNeedsPanelUI>();
         if (waveNeeds != null) waveNeeds.SetManagementOpener(OpenWorkersForNeed);
         tapSelector = FindAnyObjectByType<TapSelector>();
         GameObject preparation = new GameObject("UpcomingWavePanel", typeof(RectTransform),
@@ -164,13 +164,15 @@ public class UIManager : MonoBehaviour
         if (guestsMenuPanel.activeSelf) waveNeeds?.SetRushNoticeVisible(rushNotice?.IsVisible == true);
         if (bottleneckNotice != null)
         {
-            bool workersDocked = workersMenuPanel.activeInHierarchy && IsLiveWave
-                && menuCanvasRect.rect.width > menuCanvasRect.rect.height;
-            bool show = shownBottleneck.HasValue && (!IsAnyMenuOpen || workersDocked);
+            RectTransform noticeRect = bottleneckNotice.rectTransform;
+            float spaceLeftOfWorkers = (menuCanvasRect.rect.width - workerPanelRect.rect.width * workerPanelRect.localScale.x)
+                * 0.5f + workerPanelPosition.x;
+            bool canShowBesideWorkers = workersMenuPanel.activeInHierarchy && IsLiveWave
+                && spaceLeftOfWorkers >= noticeRect.rect.width + 40f;
+            bool show = shownBottleneck.HasValue && (!IsAnyMenuOpen || canShowBesideWorkers);
             if (show)
             {
-                RectTransform noticeRect = bottleneckNotice.rectTransform;
-                bool noticeOnLeft = workersDocked || guestsMenuPanel.activeSelf;
+                bool noticeOnLeft = canShowBesideWorkers || guestsMenuPanel.activeSelf;
                 noticeRect.anchorMin = noticeRect.anchorMax = noticeRect.pivot = new Vector2(noticeOnLeft ? 0f : 1f, 1f);
                 noticeRect.anchoredPosition = new Vector2(noticeOnLeft ? 24f : -24f,
                     !noticeOnLeft && rushNotice?.IsVisible == true ? -268f : -116f);
@@ -190,16 +192,14 @@ public class UIManager : MonoBehaviour
     {
         if (!workersMenuPanel.activeInHierarchy) return;
         Rect canvas = menuCanvasRect.rect;
-        if (IsLiveWave && canvas.width > canvas.height)
-        {
-            float fitHeight = (canvas.height - 230f) / workerPanelRect.rect.height;
-            float fitWidth = (canvas.width * 0.48f - 24f) / workerPanelRect.rect.width;
-            workerPanelRect.localScale = workerPanelScale * Mathf.Clamp(Mathf.Min(fitHeight, fitWidth), 0.25f, 1f);
-            workerPanelRect.anchoredPosition = new Vector2(
-                canvas.width * 0.5f - workerPanelRect.rect.width * workerPanelRect.localScale.x * 0.5f - 24f, 0f);
-            return;
-        }
-        workerPanelRect.localScale = workerPanelScale;
+        if (canvas.width <= 0f || canvas.height <= 0f) return;
+
+        const float sideInset = 24f;
+        const float topInset = 116f;
+        const float bottomInset = 114f;
+        float fitWidth = (canvas.width - 2f * sideInset) / (workerPanelRect.rect.width * workerPanelScale.x);
+        float fitHeight = (canvas.height - topInset - bottomInset) / (workerPanelRect.rect.height * workerPanelScale.y);
+        workerPanelRect.localScale = workerPanelScale * Mathf.Clamp(Mathf.Min(fitHeight, fitWidth), 0.1f, 1f);
         workerPanelRect.anchoredPosition = workerPanelPosition;
     }
 
