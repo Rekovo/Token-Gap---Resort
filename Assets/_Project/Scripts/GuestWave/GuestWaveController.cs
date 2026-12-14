@@ -76,6 +76,7 @@ public class GuestWaveController : MonoBehaviour
     /// <summary>Existing simulation patience boundaries, exposed read-only for cosmetic presentation.</summary>
     public float PatienceGrace => balanceConfig != null ? balanceConfig.PatienceGrace : 0f;
     public float PatienceFloorAfter => balanceConfig != null ? balanceConfig.PatienceFloorAfter : 0f;
+    public int CurrentReputation => database?.GetCurrencyAmount(playerId, ResortDatabase.ReputationCurrency) ?? 0;
     public int CurrentCoins => database != null ? database.GetCurrencyAmount(playerId, "COINS") : 0;
     public int CurrentEnergy => database != null ? database.GetCurrencyAmount(playerId, "ENERGY") : 0;
     public int EnergyBoostCost => balanceConfig != null ? balanceConfig.EnergyCostPerBoost : 0;
@@ -524,7 +525,7 @@ public class GuestWaveController : MonoBehaviour
     public bool IsAreaEligible(string buildingKey) =>
         database != null && database.IsAreaEligible(playerId, buildingKey);
 
-    public int GetAreaUnlockWave(string buildingKey) => database?.GetAreaUnlockWave(buildingKey) ?? 0;
+    public int GetAreaReputationThreshold(string buildingKey) => database?.GetAreaReputationThreshold(buildingKey) ?? 0;
 
     public bool CanPurchaseArea(string buildingKey)
     {

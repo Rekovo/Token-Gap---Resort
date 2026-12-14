@@ -17,6 +17,7 @@ public static class PostWaveProgressionValidation
         try
         {
             FreshAndTransitions(Path.Combine(folder, "fresh.db"));
+            ReputationThresholds(Path.Combine(folder, "reputation.db"));
             AtomicSuggestedUpgrade(Path.Combine(folder, "atomic-upgrade.db"));
             LegacyMigration(Path.Combine(folder, "legacy.db"));
             HistoricalCompletionMigration(Path.Combine(folder, "historical-final.db"));
@@ -26,7 +27,7 @@ public static class PostWaveProgressionValidation
             UnaffordableAreaCanWait(Path.Combine(folder, "unaffordable.db"));
             LaterAndBungalows(Path.Combine(folder, "later.db"));
             FinalWave(Path.Combine(folder, "final.db"));
-            Debug.Log("POST_WAVE_VALIDATION_PASS: fresh, v4/v5 migration, S4/S5/S9 restoration, atomic S5 purchase, rewards, S9 purchase/Later, Wave 8 terminal acknowledgement");
+            Debug.Log("POST_WAVE_VALIDATION_PASS: fresh, v4/v5 migration, S4/S5/S9 restoration, atomic S5 purchase, rewards, Reputation thresholds, S9 purchase/Later, Wave 8 terminal acknowledgement");
         }
         finally
         {
@@ -39,6 +40,7 @@ public static class PostWaveProgressionValidation
         using (var db = new ResortDatabase(path))
         {
             db.CreateNewPlayer("fresh");
+            Expect(db.GetCurrencyAmount("fresh", ResortDatabase.ReputationCurrency) == 0, "fresh Reputation starts at zero");
             Expect(db.GetNextPlayableWaveNumber("fresh") == 1, "fresh player starts at Wave 1");
             Expect(db.GetPostWaveProgress("fresh").Step == PostWaveStep.None, "fresh player has no flow");
             Expect(db.RecordWaveCompletionOnce("fresh", Result(1, "fresh-1"), 10), "first reward committed");
@@ -49,6 +51,8 @@ public static class PostWaveProgressionValidation
             ExpectThrows(() => db.RecordWaveCompletionOnce("fresh", Result(1, "fresh-again"), 10),
                 "new token cannot reward Wave 1 again");
             Expect(db.GetCurrencyAmount("fresh", "COINS") == 150, "duplicate did not award coins");
+            Expect(db.GetCurrencyAmount("fresh", ResortDatabase.ReputationCurrency) == 100,
+                "Reputation awarded exactly once");
             Expect(db.GetNextPlayableWaveNumber("fresh") == 0, "pending results gate Wave 2");
             Expect(!db.ResolveAreaUnlock("fresh", 1, "fresh-1"), "out-of-order area transition rejected");
             Expect(!db.AcknowledgeWaveResults("fresh", 1, "wrong"), "wrong token rejected");
@@ -57,13 +61,42 @@ public static class PostWaveProgressionValidation
         using (var db = new ResortDatabase(path))
         {
             Expect(db.GetPostWaveProgress("fresh").Step == PostWaveStep.ResultsPending, "results restored");
-            Expect(db.GetCompletedWaveResult("fresh", "fresh-1") != null, "saved result restored");
+            Expect(db.GetCompletedWaveResult("fresh", "fresh-1")?.Reputation == 100,
+                "saved Reputation reward restored");
             Expect(db.AcknowledgeWaveResults("fresh", 1, "fresh-1"), "results acknowledged");
             Expect(!db.AcknowledgeWaveResults("fresh", 1, "fresh-1"), "duplicate acknowledgement rejected");
             Expect(db.AdvancePastUpgradeSuggestion("fresh", 1, "fresh-1"), "upgrade step advanced");
             Expect(db.GetPostWaveProgress("fresh").Step == PostWaveStep.FlowCompleted, "flow completed");
             Expect(db.GetNextPlayableWaveNumber("fresh") == 2, "Wave 2 available after flow");
         }
+    }
+
+    private static void ReputationThresholds(string path)
+    {
+        const string player = "reputation";
+        const string currency = ResortDatabase.ReputationCurrency;
+        using (var db = new ResortDatabase(path))
+        {
+            db.CreateNewPlayer(player, startingCoins: 5000);
+            Expect(db.GetAreaReputationThreshold("POOL") == 300, "Pool threshold configured");
+            Expect(db.GetAreaReputationThreshold("BUNGALOWS") == 600, "Bungalows threshold configured");
+            db.AddCurrency(player, currency, 299, "TEST");
+            Expect(!db.TryUnlockBuilding(player, "POOL", 1000), "Pool locked below threshold");
+            db.AddCurrency(player, currency, 1, "TEST");
+            Expect(db.IsAreaEligible(player, "POOL"), "Pool eligible at exact threshold");
+            Expect(!db.IsAreaEligible(player, "BUNGALOWS"), "Bungalows still locked");
+            Expect(db.GetHighestWaveCompleted(player) == 0, "eligibility does not depend on wave number");
+            Expect(db.TryUnlockBuilding(player, "POOL", 1000), "Pool purchased at threshold");
+            Expect(db.GetCurrencyAmount(player, currency) == 300, "Pool purchase preserves Reputation");
+            db.AddCurrency(player, currency, 301, "TEST");
+            Expect(db.IsAreaEligible(player, "BUNGALOWS"), "Bungalows eligible above threshold");
+            Expect(db.TryUnlockBuilding(player, "BUNGALOWS", 1500), "Bungalows purchased");
+            Expect(db.GetCurrencyAmount(player, "COINS") == 2500, "area purchases charge only Coins");
+            Expect(!db.TrySpendCurrency(player, currency, 1, "TEST"), "Reputation spending rejected");
+        }
+
+        using (var db = new ResortDatabase(path))
+            Expect(db.GetCurrencyAmount(player, currency) == 601, "Reputation persists after both purchases");
     }
 
     private static void AtomicSuggestedUpgrade(string path)
@@ -118,12 +151,14 @@ public static class PostWaveProgressionValidation
         }
         using (var db = new ResortDatabase(path))
         {
-            Expect(db.GetSchemaVersion() == 6, "v4 save migrated to v6");
+            Expect(db.GetSchemaVersion() == 7, "v4 save migrated to v7");
             Expect(db.GetPostWaveProgress("legacy").Step == PostWaveStep.FlowCompleted,
                 "legacy flow treated as completed");
             Expect(db.GetNextPlayableWaveNumber("legacy") == 4, "legacy next wave retained");
             Expect(db.GetCurrencyAmount("legacy", "COINS") == 777, "legacy coins retained");
             Expect(db.GetCurrencyAmount("legacy", "ENERGY") == 4, "legacy energy retained");
+            Expect(db.GetCurrencyAmount("legacy", ResortDatabase.ReputationCurrency) == 300,
+                "legacy completed waves credited as Reputation");
             Expect(db.GetBuildingState("legacy", "RECEPTION").workers_assigned == 1,
                 "legacy Workers retained");
             Expect(!db.IsPrototypeCompletionAcknowledged("legacy"), "nonterminal save has no acknowledgement");
@@ -138,7 +173,7 @@ public static class PostWaveProgressionValidation
         BuildV5Wave8(path, PostWaveStep.FlowCompleted);
         using (var db = new ResortDatabase(path))
         {
-            Expect(db.GetSchemaVersion() == 6, "v5 terminal save migrated to v6");
+            Expect(db.GetSchemaVersion() == 7, "v5 terminal save migrated to v7");
             Expect(db.IsPrototypeCompletionAcknowledged("oldfinal"),
                 "historical completed Wave 8 does not reopen completion");
             Expect(db.GetPostWaveProgress("oldfinal").Step == PostWaveStep.FlowCompleted,
@@ -256,7 +291,11 @@ public static class PostWaveProgressionValidation
 
     private static void UnaffordableAreaCanWait(string path)
     {
-        using (var db = new ResortDatabase(path)) db.CreateNewPlayer("poor", startingCoins: 0);
+        using (var db = new ResortDatabase(path))
+        {
+            db.CreateNewPlayer("poor", startingCoins: 0);
+            db.AddCurrency("poor", ResortDatabase.ReputationCurrency, 200, "TEST_PROGRESS_PRESET");
+        }
         using (var raw = new SQLiteConnection(path))
             raw.Execute("UPDATE PLAYER SET highest_wave_completed = 2 WHERE player_id = 'poor'");
         using (var db = new ResortDatabase(path))
@@ -362,7 +401,11 @@ public static class PostWaveProgressionValidation
 
     private static void FundedTestSave(string path, string playerId, int nextWave)
     {
-        using (var db = new ResortDatabase(path)) db.CreateNewPlayer(playerId, startingCoins: 15000);
+        using (var db = new ResortDatabase(path))
+        {
+            db.CreateNewPlayer(playerId, startingCoins: 15000);
+            db.AddCurrency(playerId, ResortDatabase.ReputationCurrency, (nextWave - 1) * 100, "TEST_PROGRESS_PRESET");
+        }
         using (var raw = new SQLiteConnection(path))
             raw.Execute("UPDATE PLAYER SET highest_wave_completed = ? WHERE player_id = ?", nextWave - 1, playerId);
     }
