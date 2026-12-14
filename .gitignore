@@ -107,3 +107,15 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+#db ignore
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+<<<<<<< HEAD
+local.config
+=======
+local.config
+>>>>>>> d040775 (Database setup)
