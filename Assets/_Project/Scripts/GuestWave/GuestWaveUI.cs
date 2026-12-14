@@ -68,42 +68,17 @@ public class GuestWaveUI : MonoBehaviour
         if (controller == null)
             return;
 
-        if (waveStatusText == null || startWaveButton == null) return;
-        if (!string.IsNullOrEmpty(controller.SaveLoadError))
+        bool saveUnavailable = !string.IsNullOrEmpty(controller.SaveLoadError);
+        if (waveStatusText != null)
         {
-            waveStatusText.text = "Save unavailable";
-            if (waveResultText != null) waveResultText.text = controller.SaveLoadError;
-            startWaveButton.interactable = false;
-            return;
+            // The forecast, Guest needs and results already cover normal wave states.
+            waveStatusText.transform.parent.gameObject.SetActive(saveUnavailable);
+            if (saveUnavailable) waveStatusText.text = "Save unavailable";
         }
-        switch (controller.CurrentState)
-        {
-            case GuestWaveState.Ready:
-                bool hasNextWave = controller.CurrentWaveDefinition != null;
-                waveStatusText.text = hasNextWave ? "Wave: Ready" : "All waves complete";
-                startWaveButton.interactable = hasNextWave;
-                break;
-
-            case GuestWaveState.Active:
-                waveStatusText.text = "Wave: In Progress";
-                startWaveButton.interactable = false;
-                break;
-
-            case GuestWaveState.Resolving:
-                waveStatusText.text = "Wave: Finalizing";
-                startWaveButton.interactable = false;
-                break;
-
-            case GuestWaveState.Paused:
-                waveStatusText.text = "Wave: Paused";
-                startWaveButton.interactable = false;
-                break;
-
-            case GuestWaveState.Completed:
-                waveStatusText.text = controller.IsPrototypeComplete ? "All waves complete" : "Wave: Completed";
-                startWaveButton.interactable = false;
-                break;
-        }
+        if (saveUnavailable && waveResultText != null) waveResultText.text = controller.SaveLoadError;
+        if (startWaveButton != null)
+            startWaveButton.interactable = !saveUnavailable && controller.CurrentState == GuestWaveState.Ready
+                && controller.CurrentWaveDefinition != null;
     }
 
     private void OnDestroy()

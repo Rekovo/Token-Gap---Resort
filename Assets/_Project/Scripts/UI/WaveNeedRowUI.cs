@@ -5,6 +5,10 @@ using UnityEngine.UI;
 
 public sealed class WaveNeedRowUI : MonoBehaviour
 {
+    internal static readonly Color CardCream = new Color32(255, 245, 220, 253);
+    internal static readonly Color HeaderTeal = new Color32(23, 100, 91, 255);
+    internal static readonly Color ButtonGold = new Color32(255, 222, 153, 255);
+    internal static readonly Color CardShadow = new Color32(17, 47, 42, 105);
     internal static readonly Color Ink = new Color32(32, 63, 58, 255);
     internal static readonly Color Muted = new Color32(76, 101, 90, 255);
 

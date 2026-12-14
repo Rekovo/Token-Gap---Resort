@@ -77,15 +77,15 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         foreach (Transform child in panel) child.gameObject.SetActive(false);
 
         Image card = GetComponent<Image>();
-        card.color = new Color32(255, 245, 220, 253);
+        card.color = WaveNeedRowUI.CardCream;
         var shadow = gameObject.AddComponent<Shadow>();
-        shadow.effectColor = new Color32(17, 47, 42, 105);
+        shadow.effectColor = WaveNeedRowUI.CardShadow;
         shadow.effectDistance = new Vector2(0f, -4f);
         Button cardButton = MakeButton(card);
         cardButton.transition = Selectable.Transition.None;
         cardButton.onClick.AddListener(() => SetExpanded(true));
 
-        Image header = WaveNeedRowUI.AddImage("Header", panel, new Color32(23, 100, 91, 255));
+        Image header = WaveNeedRowUI.AddImage("Header", panel, WaveNeedRowUI.HeaderTeal);
         WaveNeedRowUI.PlaceTop(header.rectTransform, Margin, -Margin, Margin, HeaderHeight);
         MakeButton(header).onClick.AddListener(() => SetExpanded(!IsExpanded));
 
@@ -96,7 +96,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         arrivalText = CreateHeaderLabel("WaveStatus", header.transform, 17f, 12f, -88f, 40f, 23f);
         arrivalText.color = new Color32(210, 242, 226, 255);
 
-        Image toggle = WaveNeedRowUI.AddImage("ToggleBadge", header.transform, new Color32(255, 222, 153, 255));
+        Image toggle = WaveNeedRowUI.AddImage("ToggleBadge", header.transform, WaveNeedRowUI.ButtonGold);
         toggle.rectTransform.anchorMin = toggle.rectTransform.anchorMax = new Vector2(1f, 0.5f);
         toggle.rectTransform.pivot = new Vector2(1f, 0.5f);
         toggle.rectTransform.anchoredPosition = new Vector2(-12f, 0f);
