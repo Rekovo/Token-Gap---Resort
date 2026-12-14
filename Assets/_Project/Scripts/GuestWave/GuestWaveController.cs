@@ -73,6 +73,9 @@ public class GuestWaveController : MonoBehaviour
         : activeWaveDefinition ?? ResolveNextWaveDefinition();
     public float WaveDuration => balanceConfig != null ? balanceConfig.WaveTimer : 0f;
     public float NeedArrivalWindow => balanceConfig != null ? balanceConfig.NeedArrivalWindow : 0f;
+    /// <summary>Existing simulation patience boundaries, exposed read-only for cosmetic presentation.</summary>
+    public float PatienceGrace => balanceConfig != null ? balanceConfig.PatienceGrace : 0f;
+    public float PatienceFloorAfter => balanceConfig != null ? balanceConfig.PatienceFloorAfter : 0f;
     public int CurrentCoins => database != null ? database.GetCurrencyAmount(playerId, "COINS") : 0;
     public int CurrentEnergy => database != null ? database.GetCurrencyAmount(playerId, "ENERGY") : 0;
     public int EnergyBoostCost => balanceConfig != null ? balanceConfig.EnergyCostPerBoost : 0;
