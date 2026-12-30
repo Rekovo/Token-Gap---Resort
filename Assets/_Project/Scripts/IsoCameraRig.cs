@@ -139,6 +139,21 @@ public class IsoCameraRig : MonoBehaviour
 
     void SetZoom(float size) => cam.orthographicSize = Mathf.Clamp(size, minSize, maxSize);
 
+    internal void BringIntoView(Vector3 worldPoint)
+    {
+        if (cam == null) return;
+        Vector3 viewport = cam.WorldToViewportPoint(worldPoint);
+        if (viewport.z > 0f && viewport.x >= 0.14f && viewport.x <= 0.86f
+            && viewport.y >= 0.18f && viewport.y <= 0.79f) return;
+
+        Vector3 from = ScreenToGround(cam.WorldToScreenPoint(worldPoint));
+        Vector3 to = ScreenToGround(cam.ViewportToScreenPoint(new Vector3(0.5f, 0.48f)));
+        Vector3 position = transform.position + from - to;
+        position.x = Mathf.Clamp(position.x, panBounds.xMin, panBounds.xMax);
+        position.z = Mathf.Clamp(position.z, panBounds.yMin, panBounds.yMax);
+        transform.position = position;
+    }
+
     public Vector3 ScreenToGround(Vector2 screenPos)
     {
         Ray ray = cam.ScreenPointToRay(screenPos);

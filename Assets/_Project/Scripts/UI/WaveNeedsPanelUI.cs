@@ -6,9 +6,9 @@ using UnityEngine.UI;
 
 public sealed class WaveNeedsPanelUI : MonoBehaviour
 {
-    private const float Margin = 12f;
-    private const float HeaderHeight = 72f;
-    private const float RowGap = 8f;
+    private const float Margin = 14f;
+    private const float HeaderHeight = 78f;
+    private const float RowGap = 9f;
     private const float DefaultTop = 188f;
 
     [SerializeField] private GuestWaveController controller;
@@ -77,7 +77,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         foreach (Transform child in panel) child.gameObject.SetActive(false);
 
         Image card = GetComponent<Image>();
-        card.color = WaveNeedRowUI.CardCream;
+        ResortMenuStyle.Panel(card);
         var shadow = gameObject.AddComponent<Shadow>();
         shadow.effectColor = WaveNeedRowUI.CardShadow;
         shadow.effectDistance = new Vector2(0f, -4f);
@@ -86,25 +86,24 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
         cardButton.onClick.AddListener(() => SetExpanded(true));
 
         Image header = WaveNeedRowUI.AddImage("Header", panel, WaveNeedRowUI.HeaderTeal);
+        ResortMenuStyle.SetRounded(header, ResortMenuStyle.Teal);
         WaveNeedRowUI.PlaceTop(header.rectTransform, Margin, -Margin, Margin, HeaderHeight);
         MakeButton(header).onClick.AddListener(() => SetExpanded(!IsExpanded));
 
-        TMP_Text title = CreateHeaderLabel("Title", header.transform, 28f, 12f, -116f, 7f, 32f);
+        TMP_Text title = CreateHeaderLabel("Title", header.transform, 28f, 14f, -135f, 8f, 33f);
         title.text = "Guest needs";
         title.fontStyle = FontStyles.Bold;
         title.color = new Color32(255, 250, 234, 255);
-        arrivalText = CreateHeaderLabel("WaveStatus", header.transform, 17f, 12f, -88f, 40f, 23f);
+        arrivalText = CreateHeaderLabel("WaveStatus", header.transform, 18f, 14f, -135f, 43f, 24f);
         arrivalText.color = new Color32(210, 242, 226, 255);
 
         Image toggle = WaveNeedRowUI.AddImage("ToggleBadge", header.transform, WaveNeedRowUI.ButtonGold);
+        ResortMenuStyle.SetRounded(toggle, ResortMenuStyle.Gold, true);
         toggle.rectTransform.anchorMin = toggle.rectTransform.anchorMax = new Vector2(1f, 0.5f);
         toggle.rectTransform.pivot = new Vector2(1f, 0.5f);
         toggle.rectTransform.anchoredPosition = new Vector2(-12f, 0f);
-        toggle.rectTransform.sizeDelta = new Vector2(94f, 38f);
-        toggleText = WaveNeedRowUI.CreateText("Toggle", toggle.transform, Vector2.zero,
-            new Vector2(90f, 33f), 17f, TextAlignmentOptions.Center);
-        toggleText.color = WaveNeedRowUI.Ink;
-        toggleText.fontStyle = FontStyles.Bold;
+        toggle.rectTransform.sizeDelta = new Vector2(111f, 42f);
+        toggleText = ResortMenuStyle.Label("Toggle", toggle.rectTransform, "", 18f, ResortMenuStyle.Ink, 8f);
 
         foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
         {
@@ -122,7 +121,7 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
     {
         if (panel == null) return;
 
-        float rowHeight = IsExpanded ? 107f : 60f;
+        float rowHeight = IsExpanded ? 119f : 67f;
         int visible = 0;
         foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
         {
@@ -136,9 +135,8 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
 
         float height = 2f * Margin + HeaderHeight + visible * (rowHeight + RowGap);
         panel.anchorMin = panel.anchorMax = panel.pivot = Vector2.one;
-        panel.anchoredPosition = new Vector2(-24f, -topInset);
-        panel.sizeDelta = new Vector2(IsExpanded ? 520f : 400f, height);
-        toggleText.text = IsExpanded ? "Less  -" : "Details  +";
+        panel.sizeDelta = new Vector2(IsExpanded ? 544f : 432f, height);
+        toggleText.text = IsExpanded ? "Less −" : "Details +";
         FitToViewport();
     }
 
@@ -150,11 +148,15 @@ public sealed class WaveNeedsPanelUI : MonoBehaviour
     private void FitToViewport()
     {
         if (panel == null || panel.parent is not RectTransform parent) return;
-        float widthScale = (parent.rect.width - 48f) / panel.sizeDelta.x;
-        float heightScale = (parent.rect.height - topInset - 126f) / panel.sizeDelta.y;
+        Rect safe = ResortMenuStyle.SafeBounds(parent);
+        panel.anchoredPosition = safe.max - parent.rect.max - new Vector2(24f, topInset);
+        float widthScale = (safe.width - 48f) / panel.sizeDelta.x;
+        float heightScale = (safe.height - topInset - 126f) / panel.sizeDelta.y;
         float scale = Mathf.Clamp(Mathf.Min(widthScale, heightScale), 0.1f, 1f);
         panel.localScale = Vector3.one * scale;
     }
+
+    private void LateUpdate() => FitToViewport();
 
     private void Refresh()
     {

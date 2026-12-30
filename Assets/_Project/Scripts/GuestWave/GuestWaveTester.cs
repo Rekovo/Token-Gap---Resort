@@ -31,7 +31,7 @@ public class GuestWaveTester : MonoBehaviour
     private void Update()
     {
 #if UNITY_EDITOR
-        if (Keyboard.current == null || controller == null) return;
+        if (Keyboard.current == null || controller == null || controller.IsTitleScreenOpen) return;
 
         if (Keyboard.current.f2Key.wasPressedThisFrame)
             showDebugOverlay = !showDebugOverlay;

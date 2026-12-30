@@ -17,6 +17,10 @@ public sealed class WaveNeedRowUI : MonoBehaviour
     private Image background;
     private Button button;
     private TMP_Text count;
+    private Image countBadge;
+    private bool finished;
+    private int shownCompleted = -1;
+    private int shownTotal = -1;
     private TMP_Text status;
     private TMP_Text queue;
     private TMP_Text service;
@@ -29,14 +33,16 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         need = serviceNeed;
         accent = WaveNeedPresentation.ColorFor(need);
         background = gameObject.AddComponent<Image>();
+        ResortMenuStyle.SetRounded(background, ResortMenuStyle.Paper);
         button = gameObject.AddComponent<Button>();
         button.targetGraphic = background;
         button.onClick.AddListener(() => onSelected(need));
 
         Image badge = AddImage("NeedBadge", transform, accent);
+        ResortMenuStyle.SetRounded(badge, accent, true);
         badge.rectTransform.anchorMin = badge.rectTransform.anchorMax = new Vector2(0f, 1f);
-        badge.rectTransform.offsetMin = new Vector2(12f, -44f);
-        badge.rectTransform.offsetMax = new Vector2(46f, -10f);
+        badge.rectTransform.offsetMin = new Vector2(12f, -45f);
+        badge.rectTransform.offsetMax = new Vector2(46f, -11f);
 
         if (icon != null)
         {
@@ -49,29 +55,34 @@ public sealed class WaveNeedRowUI : MonoBehaviour
             graphic.raycastTarget = false;
         }
 
-        TMP_Text name = AddLabel("NeedName", 22f, TextAlignmentOptions.MidlineLeft, Ink, 56f, -200f, 6f, 31f);
+        TMP_Text name = AddLabel("NeedName", 22f, TextAlignmentOptions.MidlineLeft, Ink, 56f, -223f, 9f, 35f);
         name.fontStyle = FontStyles.Bold;
         name.text = WaveNeedPresentation.NameFor(need);
 
-        count = AddLabel("Completion", 22f, TextAlignmentOptions.MidlineRight, Ink, 0f, -13f, 6f, 31f);
-        count.fontStyle = FontStyles.Bold;
-        count.rectTransform.anchorMin = Vector2.one;
-        count.rectTransform.offsetMin = new Vector2(-85f, -37f);
+        countBadge = AddImage("ProgressBadge", transform, ResortMenuStyle.Paper);
+        ResortMenuStyle.SetRounded(countBadge, ResortMenuStyle.Paper, true);
+        RectTransform badgeRect = countBadge.rectTransform;
+        badgeRect.anchorMin = badgeRect.anchorMax = badgeRect.pivot = Vector2.one;
+        badgeRect.anchoredPosition = new Vector2(-12f, -9f);
+        badgeRect.sizeDelta = new Vector2(108f, 35f);
+        count = ResortMenuStyle.Label("Completion", badgeRect, "", 21f, Ink, 4f);
 
-        status = AddLabel("ServiceStatus", 14f, TextAlignmentOptions.MidlineRight, Muted, 0f, -94f, 8f, 28f);
+        status = AddLabel("ServiceStatus", 15f, TextAlignmentOptions.MidlineRight, Muted, 0f, -130f, 11f, 31f);
         status.rectTransform.anchorMin = Vector2.one;
-        status.rectTransform.offsetMin = new Vector2(-194f, -36f);
+        status.rectTransform.offsetMin = new Vector2(-220f, -42f);
 
-        queue = AddLabel("QueueAndProcessing", 17f, TextAlignmentOptions.MidlineLeft, Muted, 56f, -14f, 35f, 24f);
-        service = AddLabel("StaffingAndCapacity", 15f, TextAlignmentOptions.MidlineLeft, Muted, 56f, -99f, 60f, 25f);
-        manage = AddLabel("Manage", 15f, TextAlignmentOptions.MidlineRight, Ink, 0f, -13f, 60f, 25f);
+        queue = AddLabel("QueueAndProcessing", 17f, TextAlignmentOptions.MidlineLeft, Muted, 56f, -14f, 46f, 24f);
+        service = AddLabel("StaffingAndCapacity", 15f, TextAlignmentOptions.MidlineLeft, Muted, 56f, -108f, 72f, 24f);
+        manage = AddLabel("Manage", 15f, TextAlignmentOptions.MidlineRight, ResortMenuStyle.Teal, 0f, -13f, 72f, 24f);
         manage.rectTransform.anchorMin = Vector2.one;
-        manage.rectTransform.offsetMin = new Vector2(-95f, -85f);
+        manage.rectTransform.offsetMin = new Vector2(-102f, -96f);
         manage.text = "Manage >";
         manage.fontStyle = FontStyles.Bold;
 
         track = AddImage("ProgressTrack", transform, new Color32(221, 225, 214, 255));
+        ResortMenuStyle.SetRounded(track, new Color32(221, 225, 214, 255), true);
         fill = AddImage("ProgressFill", track.transform, accent);
+        ResortMenuStyle.SetRounded(fill, accent, true);
         SetExpanded(false, false);
     }
 
@@ -81,34 +92,53 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         service.gameObject.SetActive(expanded);
         manage.gameObject.SetActive(expanded && managementAvailable);
         button.interactable = !expanded || managementAvailable;
-        PlaceTop(track.rectTransform, 56f, -14f, expanded ? 92f : 45f, 6f);
+        PlaceTop(track.rectTransform, 56f, -14f, expanded ? 104f : 52f, 7f);
     }
 
     public void SetSnapshot(WaveNeedSnapshot snapshot)
     {
         int total = Mathf.Max(0, snapshot.Total);
         int completed = Mathf.Clamp(snapshot.Completed, 0, total);
-        count.SetText("{0} / {1}", (float)completed, total);
-        SetStatus(snapshot.Status);
+        bool fullyServed = total > 0 && completed == total && snapshot.Arrived >= total
+            && snapshot.Waiting == 0 && snapshot.Processing == 0;
+        if (finished != fullyServed || (!fullyServed && (shownCompleted != completed || shownTotal != total)))
+        {
+            finished = fullyServed;
+            shownCompleted = completed;
+            shownTotal = total;
+            count.text = finished ? "Finished" : $"{completed} / {total}";
+            count.color = finished ? ResortMenuStyle.Success : ResortMenuStyle.Ink;
+            countBadge.color = finished ? ResortMenuStyle.Mint : ResortMenuStyle.Paper;
 
-        RectTransform fillRect = fill.rectTransform;
-        fillRect.anchorMin = Vector2.zero;
-        fillRect.anchorMax = new Vector2(total > 0 ? (float)completed / total : 0f, 1f);
-        fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
+            RectTransform fillRect = fill.rectTransform;
+            fillRect.anchorMin = Vector2.zero;
+            fillRect.anchorMax = new Vector2(total > 0 ? (float)completed / total : 0f, 1f);
+            fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
+            fill.enabled = completed > 0;
+        }
+
+        SetStatus(snapshot.Status);
     }
 
     private void SetStatus(WaveNeedStatus value)
     {
-        bool bottleneck = value == WaveNeedStatus.Bottleneck;
-        status.text = value == WaveNeedStatus.Ok ? string.Empty : WaveNeedPresentation.StatusLabel(value);
-        status.color = bottleneck ? new Color32(147, 63, 32, 255) : new Color32(28, 104, 79, 255);
-        fill.color = bottleneck ? new Color32(218, 120, 71, 255) : accent;
+        bool bottleneck = !finished && value == WaveNeedStatus.Bottleneck;
+        status.text = bottleneck ? "Bottleneck" : !finished && value == WaveNeedStatus.Recovering ? "Recovering" : string.Empty;
+        status.color = bottleneck ? ResortMenuStyle.Warning : ResortMenuStyle.Success;
+        fill.color = finished ? ResortMenuStyle.Success : bottleneck ? new Color32(218, 120, 71, 255) : accent;
         Color tint = bottleneck ? new Color32(255, 202, 166, 255) : accent;
-        background.color = Color.Lerp(Color.white, tint, 0.29f);
+        background.color = Color.Lerp(ResortMenuStyle.Paper, tint, 0.24f);
     }
 
     public void SetQueueFeedback(int waiting, int processing, int trendDirection)
     {
+        if (finished)
+        {
+            queue.text = "All guests served";
+            queue.color = ResortMenuStyle.Success;
+            return;
+        }
+
         string trend = trendDirection switch { > 0 => "  •  Growing queue", < 0 => "  •  Queue easing", _ => string.Empty };
         queue.text = $"{Mathf.Max(0, waiting)} waiting  •  {Mathf.Max(0, processing)} serving{trend}";
         queue.color = trendDirection > 0 ? new Color32(147, 63, 32, 255) : Muted;
@@ -127,6 +157,9 @@ public sealed class WaveNeedRowUI : MonoBehaviour
         label.color = color;
         label.textWrappingMode = TextWrappingModes.NoWrap;
         label.overflowMode = TextOverflowModes.Truncate;
+        label.enableAutoSizing = true;
+        label.fontSizeMin = fontSize - 3f;
+        label.fontSizeMax = fontSize;
         PlaceTop(label.rectTransform, left, right, top, height);
         return label;
     }

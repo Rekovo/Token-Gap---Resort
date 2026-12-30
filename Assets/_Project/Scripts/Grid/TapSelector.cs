@@ -133,19 +133,23 @@ public class TapSelector : MonoBehaviour
 
     private bool PointerIsOverControl(Vector2 screenPos)
     {
-        if (EventSystem.current == null) return false;
-        if (raycastSystem != EventSystem.current)
+        EventSystem current = EventSystem.current;
+        if (current == null) return false;
+        if (pointerEvent == null || raycastSystem != current)
         {
-            raycastSystem = EventSystem.current;
-            pointerEvent = new PointerEventData(raycastSystem);
+            raycastSystem = current;
+            pointerEvent = new PointerEventData(current);
         }
         uiHits.Clear();
         pointerEvent.position = screenPos;
-        raycastSystem.RaycastAll(pointerEvent, uiHits);
+        current.RaycastAll(pointerEvent, uiHits);
         foreach (RaycastResult hit in uiHits)
-            if (hit.module is GraphicRaycaster raycaster
-                && raycaster.GetComponent<Canvas>().rootCanvas.renderMode != RenderMode.WorldSpace)
-                return true;
+        {
+            if (hit.module is not GraphicRaycaster raycaster || raycaster == null
+                || !raycaster.TryGetComponent(out Canvas canvas)) continue;
+            Canvas rootCanvas = canvas.rootCanvas;
+            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.WorldSpace) return true;
+        }
         return false;
     }
 }

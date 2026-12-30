@@ -31,18 +31,19 @@ internal sealed class SuddenRushNotice
         panel.anchorMin = panel.anchorMax = panel.pivot = Vector2.one;
         panel.anchoredPosition = new Vector2(-24f, -116f);
         panel.sizeDelta = new Vector2(518f, 142f);
-        root.GetComponent<Image>().color = new Color(0.17f, 0.24f, 0.21f, 0.98f);
+        ResortMenuStyle.Panel(root.GetComponent<Image>());
         title = WaveNeedRowUI.CreateText("RushTitle", panel, new Vector2(0f, 48f),
             new Vector2(470f, 28f), 24f, TextAlignmentOptions.Center);
-        title.color = new Color(1f, 0.82f, 0.47f);
+        title.color = ResortMenuStyle.Warning;
         detail = WaveNeedRowUI.CreateText("RushDetail", panel, new Vector2(0f, 15f),
             new Vector2(470f, 30f), 21f, TextAlignmentOptions.Center);
+        detail.color = ResortMenuStyle.Ink;
         move = UpcomingWavePanelUI.AddButton("RushMoveWorker", panel, new Vector2(-132f, -31f),
-            new Vector2(218f, 52f), "Move Worker Here", new Color(0.22f, 0.5f, 0.37f));
+            new Vector2(218f, 52f), "Move Worker Here", ResortMenuStyle.Action);
         energy = UpcomingWavePanelUI.AddButton("RushUseEnergy", panel, new Vector2(55f, -31f),
-            new Vector2(140f, 52f), "Use Energy", new Color(0.28f, 0.37f, 0.48f));
+            new Vector2(140f, 52f), "Use Energy", ResortMenuStyle.Sky);
         dismiss = UpcomingWavePanelUI.AddButton("RushIgnore", panel, new Vector2(191f, -31f),
-            new Vector2(116f, 52f), "Ignore", new Color(0.26f, 0.33f, 0.30f));
+            new Vector2(116f, 52f), "Ignore", ResortMenuStyle.Gold);
         dismissLabel = dismiss.GetComponentInChildren<TMP_Text>();
         move.onClick.AddListener(() => { if (target.HasValue) openWorkers(target.Value); });
         energy.onClick.AddListener(() => { if (target.HasValue) controller.TryBoost(target.Value); });
@@ -95,6 +96,13 @@ internal sealed class SuddenRushNotice
         }
         panel.gameObject.SetActive(target.HasValue && !menuOpen && controller.CurrentState != GuestWaveState.Paused);
         if (!IsVisible) return;
+        if (panel.parent is RectTransform canvas)
+        {
+            Rect safe = ResortMenuStyle.SafeBounds(canvas);
+            panel.anchoredPosition = safe.max - canvas.rect.max - new Vector2(24f, 116f);
+            float fit = Mathf.Min(1f, (safe.width - 48f) / panel.rect.width, (safe.height - 164f) / panel.rect.height);
+            panel.localScale = Vector3.one * Mathf.Max(0.1f, fit);
+        }
         move.interactable = !staffed;
         if (Time.unscaledTime >= nextEnergyRefresh)
         {

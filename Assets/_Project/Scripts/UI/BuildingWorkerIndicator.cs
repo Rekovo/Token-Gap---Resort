@@ -43,8 +43,8 @@ public class BuildingWorkerIndicator : MonoBehaviour
     private GameObject markerRoot;
     private RectTransform markerCanvasRect;
     private Renderer[] markerRenderers;
-    private RectTransform topHudRect;
-    private RectTransform bottomNavigationRect;
+    private TopBarDatabaseUI hud;
+    private UIManager menu;
     private readonly Vector3[] screenCheckCorners = new Vector3[4];
     private bool? lastUnlocked;
     private bool? lastStaffed;
@@ -130,80 +130,77 @@ public class BuildingWorkerIndicator : MonoBehaviour
         markerCanvasRect = markerCanvas != null ? markerCanvas.GetComponent<RectTransform>() : null;
         markerRenderers = markerRoot.GetComponentsInChildren<Renderer>(true);
 
-        TopBarDatabaseUI topBar = FindAnyObjectByType<TopBarDatabaseUI>();
-        if (topBar == null) return;
-        topHudRect = topBar.GetComponent<RectTransform>();
-        Transform bottomBar = topBar.transform.parent.Find("BottomBar");
-        bottomNavigationRect = bottomBar != null ? bottomBar.GetComponent<RectTransform>() : null;
+        hud = FindAnyObjectByType<TopBarDatabaseUI>();
+        menu = FindAnyObjectByType<UIManager>();
     }
 
     private void UpdateHudVisibility()
     {
-        if (markerRoot == null || markerCanvasRect == null
-            || topHudRect == null || bottomNavigationRect == null) return;
+        if (markerRoot == null || markerCanvasRect == null) return;
+        if (menu != null && menu.IsTitleOpen)
+        {
+            if (markerRoot.activeSelf) markerRoot.SetActive(false);
+            return;
+        }
         if (viewCamera == null) viewCamera = Camera.main;
         if (viewCamera == null) return;
 
-        float minY = float.PositiveInfinity;
-        float maxY = float.NegativeInfinity;
-        bool inFront = (siteMarkerPositioned || IncludeRect(markerCanvasRect, ref minY, ref maxY))
-            && IncludeRect(staffedRingRect, ref minY, ref maxY)
-            && IncludeRect(unstaffedRingRect, ref minY, ref maxY)
-            && IncludeRect(trendBadge != null ? trendBadge.transform as RectTransform : null, ref minY, ref maxY)
-            && IncludeRect(boostBadge != null ? boostBadge.transform as RectTransform : null, ref minY, ref maxY);
+        Vector2 min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
+        Vector2 max = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+        bool inFront = (siteMarkerPositioned || IncludeRect(markerCanvasRect, ref min, ref max))
+            && IncludeRect(staffedRingRect, ref min, ref max)
+            && IncludeRect(unstaffedRingRect, ref min, ref max)
+            && IncludeRect(trendBadge != null ? trendBadge.transform as RectTransform : null, ref min, ref max)
+            && IncludeRect(boostBadge != null ? boostBadge.transform as RectTransform : null, ref min, ref max);
         if (inFront) inFront = IncludeRect(areaStateBadge != null
-            ? areaStateBadge.transform as RectTransform : null, ref minY, ref maxY);
+            ? areaStateBadge.transform as RectTransform : null, ref min, ref max);
         if (inFront) inFront = IncludeRect(areaRequirementHint != null
-            ? areaRequirementHint.transform as RectTransform : null, ref minY, ref maxY);
+            ? areaRequirementHint.transform as RectTransform : null, ref min, ref max);
         if (inFront && markerRenderers != null)
             foreach (Renderer markerRenderer in markerRenderers)
             {
                 if (!markerRenderer.enabled || !markerRenderer.gameObject.activeSelf) continue;
-                if (!IncludeBounds(markerRenderer.bounds, ref minY, ref maxY))
+                if (!IncludeBounds(markerRenderer.bounds, ref min, ref max))
                 {
                     inFront = false;
                     break;
                 }
             }
 
-        topHudRect.GetWorldCorners(screenCheckCorners);
-        float topHudBottom = Mathf.Min(screenCheckCorners[0].y, screenCheckCorners[3].y);
-        bottomNavigationRect.GetWorldCorners(screenCheckCorners);
-        float bottomNavigationTop = Mathf.Max(screenCheckCorners[1].y, screenCheckCorners[2].y);
-        const float gapPixels = 6f;
-        bool clearOfHud = inFront && minY > bottomNavigationTop + gapPixels
-            && maxY < topHudBottom - gapPixels;
+        const float gap = 6f;
+        Rect bounds = Rect.MinMaxRect(min.x - gap, min.y - gap, max.x + gap, max.y + gap);
+        bool clearOfHud = inFront && bounds.Overlaps(viewCamera.pixelRect) && (hud == null || !hud.OverlapsControls(bounds));
         if (markerRoot.activeSelf != clearOfHud) markerRoot.SetActive(clearOfHud);
     }
 
-    private bool IncludeRect(RectTransform rect, ref float minY, ref float maxY)
+    private bool IncludeRect(RectTransform rect, ref Vector2 min, ref Vector2 max)
     {
         if (rect == null || !rect.gameObject.activeSelf) return true;
         rect.GetWorldCorners(screenCheckCorners);
         foreach (Vector3 corner in screenCheckCorners)
-            if (!IncludePoint(corner, ref minY, ref maxY)) return false;
+            if (!IncludePoint(corner, ref min, ref max)) return false;
         return true;
     }
 
-    private bool IncludeBounds(Bounds bounds, ref float minY, ref float maxY)
+    private bool IncludeBounds(Bounds bounds, ref Vector2 min, ref Vector2 max)
     {
-        Vector3 min = bounds.min;
-        Vector3 max = bounds.max;
+        Vector3 lower = bounds.min;
+        Vector3 upper = bounds.max;
         for (int x = 0; x < 2; x++)
             for (int y = 0; y < 2; y++)
                 for (int z = 0; z < 2; z++)
-                    if (!IncludePoint(new Vector3(x == 0 ? min.x : max.x,
-                        y == 0 ? min.y : max.y, z == 0 ? min.z : max.z), ref minY, ref maxY))
+                    if (!IncludePoint(new Vector3(x == 0 ? lower.x : upper.x,
+                        y == 0 ? lower.y : upper.y, z == 0 ? lower.z : upper.z), ref min, ref max))
                         return false;
         return true;
     }
 
-    private bool IncludePoint(Vector3 worldPoint, ref float minY, ref float maxY)
+    private bool IncludePoint(Vector3 worldPoint, ref Vector2 min, ref Vector2 max)
     {
         Vector3 screenPoint = viewCamera.WorldToScreenPoint(worldPoint);
         if (screenPoint.z <= 0f) return false;
-        minY = Mathf.Min(minY, screenPoint.y);
-        maxY = Mathf.Max(maxY, screenPoint.y);
+        min = Vector2.Min(min, screenPoint);
+        max = Vector2.Max(max, screenPoint);
         return true;
     }
 

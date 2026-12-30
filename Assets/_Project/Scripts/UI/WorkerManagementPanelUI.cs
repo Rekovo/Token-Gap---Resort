@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -6,7 +7,7 @@ using UnityEngine.UI;
 /// <summary>Building detail and source selection for moving a Worker to a service need.</summary>
 public sealed class WorkerManagementPanelUI : MonoBehaviour
 {
-    private const float PanelWidth = 640f;
+    private const float PanelWidth = 744f;
     private static readonly Color WarmWhite = new Color32(255, 252, 241, 255);
     private static readonly Color Warning = new Color32(147, 63, 32, 255);
 
@@ -26,6 +27,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private readonly Dictionary<ResortNeed, SourceCard> sourceCards = new Dictionary<ResortNeed, SourceCard>(5);
     private GuestWaveController controller;
     private WaveNeedsPanelUI guestNeeds;
+    private Action<BuildingSlot> upgradeCompleted;
     private TMP_Text buildingTitle;
     private TMP_Text workforceTotal;
     private TMP_Text buildingDetails;
@@ -35,12 +37,16 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private TMP_Text messageText;
     private Image upgradeBackground;
     private LayoutElement upgradeLayout;
-    private TMP_Text upgradeCapacity;
-    private TMP_Text upgradeAction;
-    private TMP_Text upgradeHint;
+    private TMP_Text upgradeCurrentSeats;
+    private TMP_Text upgradeNextSeats;
+    private RectTransform upgradeComparison;
+    private RectTransform upgradePurchase;
+    private TMP_Text upgradeCost;
     private TMP_Text upgradeMissing;
+    private TMP_Text upgradeSpeed;
+    private TMP_Text upgradeMaximum;
+    private TMP_Text upgradeHint;
     private Button upgradeButton;
-    private TMP_Text upgradeButtonText;
     private Image boostBackground;
     private TMP_Text boostDescription;
     private TMP_Text boostTimer;
@@ -61,10 +67,11 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private float boostFeedbackUntil;
     private string boostFeedbackMessage;
 
-    public void Initialize(GuestWaveController waveController, WaveNeedsPanelUI needPanel)
+    public void Initialize(GuestWaveController waveController, WaveNeedsPanelUI needPanel, Action<BuildingSlot> onUpgrade)
     {
         controller = waveController;
         guestNeeds = needPanel;
+        upgradeCompleted = onUpgrade;
     }
 
     public void FocusNeed(ResortNeed? need)
@@ -130,49 +137,48 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     {
         RectTransform panel = (RectTransform)transform;
         panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, PanelWidth);
-        if (TryGetComponent(out Image background)) background.color = WaveNeedRowUI.CardCream;
-        Shadow shadow = gameObject.AddComponent<Shadow>();
-        shadow.effectColor = WaveNeedRowUI.CardShadow;
-        shadow.effectDistance = new Vector2(0f, -4f);
+        if (TryGetComponent(out Image background)) ResortMenuStyle.Panel(background);
 
-        VerticalLayoutGroup stack = gameObject.AddComponent<VerticalLayoutGroup>();
-        stack.padding = new RectOffset(12, 12, 12, 12);
-        stack.spacing = 8f;
+        if (!TryGetComponent(out VerticalLayoutGroup stack)) stack = gameObject.AddComponent<VerticalLayoutGroup>();
+        stack.padding = new RectOffset(20, 20, 18, 18);
+        stack.spacing = 10f;
         stack.childControlWidth = stack.childControlHeight = true;
         stack.childForceExpandWidth = true;
         stack.childForceExpandHeight = false;
-        gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        if (!TryGetComponent(out ContentSizeFitter fitter)) fitter = gameObject.AddComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
         Transform close = panel.Find("PrimaryButton");
         TMP_Text title = panel.Find("MenuTitle")?.GetComponent<TMP_Text>();
-        RectTransform header = AddCard("Header", panel, WaveNeedRowUI.HeaderTeal, 66f).rectTransform;
+        RectTransform header = AddCard("Header", panel, ResortMenuStyle.Teal, 70f).rectTransform;
         if (title != null)
         {
             title.transform.SetParent(header, false);
-            StyleText(title, 28f, WarmWhite, 16f, -112f, 4f, 34f);
+            StyleText(title, 28f, WarmWhite, 16f, -154f, 4f, 34f);
             title.fontStyle = FontStyles.Bold;
         }
         if (close != null)
         {
             close.SetParent(header, false);
-            WaveNeedRowUI.PlaceTop((RectTransform)close, 0f, -12f, 12f, 42f);
-            ((RectTransform)close).anchorMin = Vector2.one;
-            ((RectTransform)close).offsetMin = new Vector2(-104f, -54f);
+            Place((RectTransform)close, new Vector2(-80f, 0f), new Vector2(124f, 46f), 1f);
             Button button = close.GetComponent<Button>();
             if (button != null && button.targetGraphic != null)
             {
-                if (button.targetGraphic is Image image) image.sprite = null;
-                button.targetGraphic.color = WaveNeedRowUI.ButtonGold;
+                if (button.targetGraphic is Image image) ResortMenuStyle.SetRounded(image, ResortMenuStyle.Gold, true);
             }
             TMP_Text closeText = close.GetComponentInChildren<TMP_Text>();
             if (closeText != null)
             {
                 closeText.color = WaveNeedRowUI.Ink;
-                closeText.fontSize = 19f;
+                closeText.fontSize = 20f;
+                closeText.alignment = TextAlignmentOptions.Center;
+                closeText.margin = Vector4.zero;
+                ResortMenuStyle.Stretch(closeText.rectTransform, 9f);
+                FitSingleLine(closeText, 18f);
             }
         }
         workforceTotal = AddLabel("WorkforceTotal", header, 17f, new Color32(210, 242, 226, 255),
-            16f, -112f, 35f, 26f);
+            16f, -154f, 35f, 26f);
 
         RectTransform building = AddCard("SelectedService", panel, WarmWhite, 103f).rectTransform;
         buildingTitle = AddLabel("SelectedBuilding", building, 27f, WaveNeedRowUI.Ink, 14f, -14f, 6f, 32f);
@@ -182,33 +188,22 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         serviceCondition = AddLabel("ServiceCondition", building, 17f, WaveNeedRowUI.Ink, 194f, -14f, 69f, 23f);
         serviceCondition.alignment = TextAlignmentOptions.MidlineRight;
 
-        upgradeBackground = AddCard("UpgradePreview", panel, new Color32(232, 241, 217, 255), 125f);
-        upgradeLayout = upgradeBackground.GetComponent<LayoutElement>();
-        RectTransform upgrade = upgradeBackground.rectTransform;
-        upgradeCapacity = AddLabel("UpgradeCapacity", upgrade, 24f, WaveNeedRowUI.Ink, 14f, -230f, 6f, 38f);
-        upgradeCapacity.fontStyle = FontStyles.Bold;
-        upgradeAction = AddLabel("UpgradeBenefit", upgrade, 18f, WaveNeedRowUI.Muted, 14f, -14f, 47f, 22f);
-        upgradeHint = AddLabel("UpgradeHistory", upgrade, 17f, WaveNeedRowUI.Muted, 14f, -14f, 71f, 22f);
-        upgradeMissing = AddLabel("UpgradeMissing", upgrade, 17f, Warning, 14f, -14f, 95f, 22f);
-        upgradeButton = CreateButton("BuildingUpgradeButton", upgrade, out upgradeButtonText);
-        upgradeButton.onClick.AddListener(TryUpgradeFocusedBuilding);
+        BuildUpgradeCard(panel);
 
-        boostBackground = AddCard("SpeedUpPreview", panel, new Color32(226, 243, 244, 255), 79f);
+        boostBackground = AddCard("SpeedUpPreview", panel, new Color32(226, 243, 244, 255), 98f);
         RectTransform boost = boostBackground.rectTransform;
-        boostTimer = AddLabel("SpeedUpTimer", boost, 22f, WaveNeedRowUI.Ink, 14f, -14f, 5f, 38f);
+        boostTimer = AddLabel("SpeedUpTimer", boost, 22f, WaveNeedRowUI.Ink, 18f, -18f, 16f, 38f);
         boostTimer.fontStyle = FontStyles.Bold;
-        boostDescription = AddLabel("SpeedUpDescription", boost, 18f, WaveNeedRowUI.Muted, 14f, -14f, 45f, 26f);
+        boostDescription = AddLabel("SpeedUpDescription", boost, 18f, WaveNeedRowUI.Muted, 18f, -18f, 63f, 26f);
         boostButton = CreateButton("SpeedUpButton", boost, out boostButtonText);
         boostBackground.gameObject.SetActive(false);
         boostButton.onClick.AddListener(TryBoostFocusedBuilding);
 
-        sectionTitle = WaveNeedRowUI.CreateText("WorkerSourcesHeading", panel, Vector2.zero, Vector2.zero,
-            22f, TextAlignmentOptions.MidlineLeft);
-        sectionTitle.margin = new Vector4(12f, 0f, 12f, 0f);
-        sectionTitle.color = WaveNeedRowUI.Ink;
-        sectionTitle.fontStyle = FontStyles.Bold;
-        FitSingleLine(sectionTitle, 18f);
-        sectionTitle.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
+        RectTransform staffing = AddCard("StaffingHeading", panel, ResortMenuStyle.Sky, 64f).rectTransform;
+        TMP_Text staffingTitle = AddLabel("StaffingTitle", staffing, 22f, ResortMenuStyle.Ink, 18f, -18f, 6f, 28f);
+        staffingTitle.text = "Worker assignments";
+        staffingTitle.fontStyle = FontStyles.Bold;
+        sectionTitle = AddLabel("WorkerSourcesHeading", staffing, 18f, WaveNeedRowUI.Muted, 18f, -18f, 34f, 22f);
 
         foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
             sourceCards.Add(need, BuildSourceCard(panel, need));
@@ -219,9 +214,66 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         messageText.overflowMode = TextOverflowModes.Ellipsis;
     }
 
+    private void BuildUpgradeCard(RectTransform panel)
+    {
+        upgradeBackground = AddCard("UpgradePreview", panel, new Color32(232, 241, 217, 255), 162f);
+        upgradeLayout = upgradeBackground.GetComponent<LayoutElement>();
+        RectTransform upgrade = upgradeBackground.rectTransform;
+        TMP_Text heading = AddLabel("UpgradeHeading", upgrade, 23f, ResortMenuStyle.Success, 18f, -18f, 10f, 30f);
+        heading.text = "Building upgrade";
+        heading.fontStyle = FontStyles.Bold;
+
+        RectTransform seats = ResortMenuStyle.Group("SeatComparison", upgrade, new Vector2(0f, 1f),
+            new Vector2(18f, -47f), new Vector2(348f, 72f));
+        upgradeCurrentSeats = AddSeatTile(seats, "Current seats", -96f, ResortMenuStyle.Paper);
+        upgradeComparison = ResortMenuStyle.Group("AfterUpgrade", seats, Vector2.one * 0.5f,
+            Vector2.zero, seats.sizeDelta);
+        upgradeNextSeats = AddSeatTile(upgradeComparison, "After upgrade", 96f, ResortMenuStyle.Mint);
+        RectTransform arrow = ResortMenuStyle.Group("CapacityArrow", upgradeComparison, Vector2.one * 0.5f,
+            Vector2.zero, new Vector2(38f, 38f));
+        ResortMenuStyle.Label("Arrow", arrow, "→", 22f, ResortMenuStyle.Success, 2f);
+        upgradeSpeed = AddLabel("UpgradeSpeedNote", upgrade, 17f, WaveNeedRowUI.Muted, 18f, -270f, 129f, 22f);
+        upgradeSpeed.text = "Service speed stays the same";
+
+        upgradePurchase = ResortMenuStyle.Group("UpgradePurchase", upgrade, Vector2.one,
+            new Vector2(-18f, -36f), new Vector2(236f, 117f));
+        upgradeCost = AddLabel("UpgradePrice", upgradePurchase, 21f, ResortMenuStyle.Ink, 0f, 0f, 0f, 28f);
+        upgradeCost.alignment = TextAlignmentOptions.Center;
+        upgradeCost.fontStyle = FontStyles.Bold;
+        RectTransform action = ResortMenuStyle.Group("BuildingUpgradeButton", upgradePurchase, Vector2.one * 0.5f,
+            new Vector2(0f, -1f), new Vector2(236f, 49f));
+        upgradeButton = ResortMenuStyle.Button(action, "Upgrade building", 20f, ResortMenuStyle.Action,
+            ResortMenuStyle.Paper, TryUpgradeFocusedBuilding);
+        upgradeMissing = AddLabel("UpgradeAvailability", upgradePurchase, 17f, Warning, 0f, 0f, 92f, 24f);
+        upgradeMissing.alignment = TextAlignmentOptions.Center;
+
+        upgradeMaximum = AddLabel("UpgradeMaximum", upgrade, 20f, ResortMenuStyle.Success, 392f, -18f, 69f, 32f);
+        upgradeMaximum.alignment = TextAlignmentOptions.MidlineRight;
+        upgradeMaximum.fontStyle = FontStyles.Bold;
+        upgradeMaximum.text = "Maximum level";
+
+        Image history = WaveNeedRowUI.AddImage("UpgradeHistory", upgrade, ResortMenuStyle.Gold);
+        ResortMenuStyle.SetRounded(history, ResortMenuStyle.Gold, true);
+        WaveNeedRowUI.PlaceTop(history.rectTransform, 18f, -18f, 164f, 38f);
+        upgradeHint = AddLabel("UpgradeHistoryLabel", history.transform, 18f, ResortMenuStyle.Warning, 12f, -12f, 4f, 30f);
+    }
+
+    private static TMP_Text AddSeatTile(RectTransform parent, string caption, float x, Color color)
+    {
+        RectTransform tile = ResortMenuStyle.Card(caption, parent, new Vector2(x, 0f),
+            new Vector2(156f, 72f), color).rectTransform;
+        TMP_Text value = AddLabel("Seats", tile, 30f, ResortMenuStyle.Ink, 8f, -8f, 5f, 34f);
+        value.alignment = TextAlignmentOptions.Center;
+        value.fontStyle = FontStyles.Bold;
+        TMP_Text label = AddLabel("Caption", tile, 17f, WaveNeedRowUI.Muted, 8f, -8f, 43f, 22f);
+        label.alignment = TextAlignmentOptions.Center;
+        label.text = caption;
+        return value;
+    }
+
     private SourceCard BuildSourceCard(RectTransform panel, ResortNeed need)
     {
-        Image background = AddCard("WorkerSource_" + need, panel, WarmWhite, 62f);
+        Image background = AddCard("WorkerSource_" + need, panel, WarmWhite, 68f);
         RectTransform rect = background.rectTransform;
         background.raycastTarget = true;
         Button button = background.gameObject.AddComponent<Button>();
@@ -251,18 +303,14 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
             needIcon.raycastTarget = false;
         }
 
-        TMP_Text name = AddLabel("SourceName", rect, 23f, WaveNeedRowUI.Ink, 66f, -135f, 4f, 29f);
+        TMP_Text name = AddLabel("SourceName", rect, 23f, WaveNeedRowUI.Ink, 67f, -178f, 6f, 31f);
         name.fontStyle = FontStyles.Bold;
-        TMP_Text detail = AddLabel("SourceDetails", rect, 17f, WaveNeedRowUI.Muted, 66f, -135f, 33f, 24f);
+        TMP_Text detail = AddLabel("SourceDetails", rect, 17f, WaveNeedRowUI.Muted, 67f, -178f, 37f, 23f);
 
         Image actionBackground = WaveNeedRowUI.AddImage("MoveActionBackground", rect, WaveNeedRowUI.ButtonGold);
-        Place(actionBackground.rectTransform, new Vector2(-67f, 0f), new Vector2(108f, 36f), 1f);
-        TMP_Text action = WaveNeedRowUI.CreateText("SourceAction", actionBackground.transform, Vector2.zero,
-            new Vector2(104f, 34f), 18f, TextAlignmentOptions.Center);
-        action.fontStyle = FontStyles.Bold;
-        FitSingleLine(action, 16f);
-        action.color = WaveNeedRowUI.Ink;
-        action.text = "Move worker";
+        ResortMenuStyle.SetRounded(actionBackground, ResortMenuStyle.Gold, true);
+        Place(actionBackground.rectTransform, new Vector2(-90f, 0f), new Vector2(152f, 44f), 1f);
+        ResortMenuStyle.Label("SourceAction", actionBackground.rectTransform, "Move worker", 18f, WaveNeedRowUI.Ink, 11f);
 
         return new SourceCard { Background = background, Button = button, Ring = ring,
             Name = name, Detail = detail, ActionBackground = actionBackground };
@@ -271,6 +319,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     private static Image AddCard(string name, Transform parent, Color color, float height)
     {
         Image image = WaveNeedRowUI.AddImage(name, parent, color);
+        ResortMenuStyle.SetRounded(image, color);
         image.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
         return image;
     }
@@ -369,7 +418,6 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         UpdateBoostSection();
         UpdateSourceCards(destination, targetIsUnstaffed && transferPhase && consistent);
 
-        sectionTitle.gameObject.SetActive(true);
         sectionTitle.text = targetIsUnstaffed ? "Move a worker to " + DisplayName(destination) : "Staffed buildings";
 
         string feedback = resultMessage;
@@ -403,40 +451,27 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
     {
         bool showUpgrade = target != null && target.IsUnlocked && upgradePhase;
         upgradeBackground.gameObject.SetActive(showUpgrade);
-        upgradeButton.gameObject.SetActive(showUpgrade);
         if (!showUpgrade) return;
 
-        int currentCapacity = controller.GetConfiguredServicePlacesForLevel(target.Level);
-        if (target.Level >= 3)
-        {
-            upgradeCapacity.text = "Max level";
-            upgradeAction.text = currentCapacity + " service seats";
-            upgradeButton.gameObject.SetActive(false);
-            upgradeHint.text = string.Empty;
-            upgradeMissing.text = string.Empty;
-            upgradeLayout.preferredHeight = 79f;
-            return;
-        }
+        bool maxLevel = target.Level >= 3;
+        upgradeCurrentSeats.text = controller.GetConfiguredServicePlacesForLevel(target.Level).ToString("N0");
+        upgradeComparison.gameObject.SetActive(!maxLevel);
+        upgradePurchase.gameObject.SetActive(!maxLevel);
+        upgradeMaximum.gameObject.SetActive(maxLevel);
+        upgradeSpeed.gameObject.SetActive(!maxLevel);
 
-        int nextCapacity = controller.GetConfiguredServicePlacesForLevel(target.Level + 1);
-        int cost = controller.GetBuildingUpgradeCost(target.BuildingKey);
-        bool canAfford = target.CanUpgrade;
-        int addedPlaces = nextCapacity - currentCapacity;
-        string benefit = "Adds " + addedPlaces + " service " + (addedPlaces == 1 ? "place" : "places")
-            + ". More guests at once; speed unchanged.";
-        string history = UpgradeBottleneckHint(target.BuildingKey);
-        string missing = !canAfford && cost > controller.CurrentCoins
-            ? "Missing: " + (cost - controller.CurrentCoins) + " Coins" : string.Empty;
-        upgradeCapacity.text = currentCapacity + " → " + nextCapacity + " service seats";
-        upgradeAction.text = benefit;
+        string history = maxLevel ? string.Empty : UpgradeBottleneckHint(target.BuildingKey);
+        upgradeHint.transform.parent.gameObject.SetActive(history.Length > 0);
         upgradeHint.text = history;
-        upgradeMissing.text = missing;
-        bool showHistory = history.Length > 0;
-        bool showMissing = missing.Length > 0;
-        WaveNeedRowUI.PlaceTop(upgradeMissing.rectTransform, 14f, -14f, showHistory ? 95f : 71f, 22f);
-        upgradeLayout.preferredHeight = showHistory && showMissing ? 125f : showHistory || showMissing ? 101f : 79f;
-        upgradeButton.interactable = canAfford;
-        upgradeButtonText.text = "Upgrade · " + cost.ToString("N0") + " Coins";
+        upgradeLayout.preferredHeight = history.Length > 0 ? 216f : maxLevel ? 133f : 162f;
+        if (maxLevel) return;
+
+        upgradeNextSeats.text = controller.GetConfiguredServicePlacesForLevel(target.Level + 1).ToString("N0");
+        int cost = controller.GetBuildingUpgradeCost(target.BuildingKey);
+        upgradeCost.text = cost >= 0 ? $"{cost:N0} Coins" : "Upgrade unavailable";
+        int missingCoins = Mathf.Max(0, cost - controller.CurrentCoins);
+        upgradeMissing.text = missingCoins > 0 ? $"{missingCoins:N0} more Coins needed" : string.Empty;
+        upgradeButton.interactable = target.CanUpgrade;
     }
 
     private void UpdateBoostSection()
@@ -463,13 +498,13 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         if (active)
         {
             boostDescription.text = "Service processing at " + multiplier + "× speed";
-            WaveNeedRowUI.PlaceTop(boostTimer.rectTransform, 14f, -14f, 5f, 38f);
+            WaveNeedRowUI.PlaceTop(boostTimer.rectTransform, 18f, -18f, 16f, 38f);
             boostTimer.text = "Boost active  ·  "
                 + Mathf.CeilToInt(performance.BoostSecondsRemaining) + "s remaining";
         }
         else
         {
-            WaveNeedRowUI.PlaceTop(boostTimer.rectTransform, 14f, -230f, 5f, 38f);
+            WaveNeedRowUI.PlaceTop(boostTimer.rectTransform, 18f, -276f, 16f, 38f);
             boostTimer.text = "Speed up service";
             boostDescription.text = multiplier + "× service speed for " + controller.EnergyBoostDuration.ToString("0.#") + "s";
             boostButtonText.text = "Speed up · " + controller.EnergyBoostCost + " Energy";
@@ -520,8 +555,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         string needKey = need == ResortNeed.OceanView ? "OCEAN_VIEW" : need.ToString().ToUpperInvariant();
         foreach (SavedWaveNeedResult service in lastSavedWave.Services)
             if (service.NeedKey == needKey && service.BottleneckSeconds > 0d)
-                return "Last wave: " + (need == ResortNeed.OceanView ? "Ocean View" : need.ToString())
-                    + " bottleneck. More places may reduce waits.";
+                return $"Last wave · {WaveNeedPresentation.NameFor(need)} bottleneck";
         return string.Empty;
     }
 
@@ -680,6 +714,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         if (upgradePurchaseInProgress || Time.unscaledTime < nextUpgradePressTime) return;
         upgradePurchaseInProgress = true;
         upgradeButton.interactable = false;
+        BuildingSlot upgraded = null;
         try
         {
             CollectAvailableBuildings();
@@ -700,15 +735,9 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
                     resultMessage = "Missing: " + (cost - controller.CurrentCoins) + " Coins";
                 else
                 {
-                    int previousCapacity = controller.GetConfiguredServicePlacesForLevel(target.Level);
                     if (target.TryPurchaseUpgrade())
                     {
-                        target.RefreshPersistedState();
-                        int capacity = controller.TryGetServicePlaces(NeedForKey(target.BuildingKey),
-                            out int savedCapacity) ? savedCapacity
-                            : controller.GetConfiguredServicePlacesForLevel(target.Level);
-                        resultMessage = DisplayName(target) + " upgraded to Level " + target.Level
-                            + ". Capacity increased from " + previousCapacity + " to " + capacity + " places.";
+                        upgraded = target;
                         nextUpgradePressTime = Time.unscaledTime + 0.4f;
                     }
                     else
@@ -724,8 +753,10 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         finally
         {
             upgradePurchaseInProgress = false;
-            Refresh();
         }
+
+        if (upgraded != null && upgradeCompleted != null) upgradeCompleted(upgraded);
+        else Refresh();
     }
 
     private void HandleStateChanged(GuestWaveState _) => Refresh(false);
@@ -761,7 +792,7 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
         if (!upgradePurchaseInProgress) Refresh();
     }
 
-    private static string DisplayName(BuildingSlot building)
+    internal static string DisplayName(BuildingSlot building)
     {
         if (building == null) return "Unknown building";
         if (TryNeedForKey(building.BuildingKey, out ResortNeed need))
@@ -796,21 +827,10 @@ public sealed class WorkerManagementPanelUI : MonoBehaviour
 
     private static Button CreateButton(string objectName, RectTransform panel, out TMP_Text label)
     {
-        Image image = WaveNeedRowUI.AddImage(objectName, panel, WaveNeedRowUI.HeaderTeal);
-        image.raycastTarget = true;
-        Place(image.rectTransform, new Vector2(-115f, -25f), new Vector2(202f, 38f), 1f, 1f);
-        Button button = image.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        ColorBlock colors = button.colors;
-        colors.highlightedColor = new Color32(208, 244, 224, 255);
-        colors.pressedColor = new Color32(181, 222, 201, 255);
-        colors.disabledColor = new Color32(99, 123, 108, 255);
-        button.colors = colors;
-        label = WaveNeedRowUI.CreateText(objectName + "Label", image.transform, Vector2.zero,
-            new Vector2(188f, 34f), 18f, TextAlignmentOptions.Center);
-        FitSingleLine(label, 16f);
-        label.fontStyle = FontStyles.Bold;
-        label.color = WarmWhite;
+        RectTransform rect = ResortMenuStyle.Group(objectName, panel, Vector2.one, Vector2.zero, Vector2.zero);
+        Place(rect, new Vector2(-140f, -37f), new Vector2(244f, 50f), 1f, 1f);
+        Button button = ResortMenuStyle.Button(rect, "", 20f, ResortMenuStyle.Action, Color.white);
+        label = button.GetComponentInChildren<TMP_Text>();
         return button;
     }
 

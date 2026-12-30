@@ -25,6 +25,7 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
     private TMP_Text description;
     private TMP_Text footer;
     private Button startButton;
+    private RectTransform panel;
 
     public void Initialize(GuestWaveController waveController, WaveNeedsPanelUI icons, Action manageWorkers)
     {
@@ -52,23 +53,27 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
 
     private void BuildUI()
     {
-        RectTransform panel = (RectTransform)transform;
+        panel = (RectTransform)transform;
         panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0.5f);
         panel.pivot = new Vector2(0.5f, 0.5f);
         panel.anchoredPosition = Vector2.zero;
         panel.sizeDelta = new Vector2(940f, 750f);
         Image background = GetComponent<Image>();
-        background.color = new Color(0.10f, 0.23f, 0.20f, 0.985f);
+        ResortMenuStyle.Panel(background);
         background.raycastTarget = true;
 
+        ResortMenuStyle.Card("Forecast Header", panel, new Vector2(0f, 310f), new Vector2(876f, 82f), ResortMenuStyle.Teal);
         title = AddText("WaveForecastTitle", panel, new Vector2(-47f, 310f),
             new Vector2(690f, 46f), 32f, TextAlignmentOptions.Center);
         description = AddText("WaveForecastDescription", panel, new Vector2(0f, 261f),
             new Vector2(840f, 32f), 21f, TextAlignmentOptions.Center);
-        description.color = new Color(0.79f, 0.93f, 0.86f);
+        title.color = ResortMenuStyle.Paper;
+        title.fontStyle = FontStyles.Bold;
+        description.color = WaveNeedRowUI.Muted;
+        description.rectTransform.anchoredPosition = new Vector2(0f, 246f);
 
-        Button close = AddButton("CloseWaveForecast", panel, new Vector2(390f, 310f),
-            new Vector2(104f, 60f), "CLOSE", new Color(0.17f, 0.35f, 0.29f));
+        Button close = AddButton("CloseWaveForecast", panel, new Vector2(366f, 310f),
+            new Vector2(104f, 60f), "Close", ResortMenuStyle.Gold);
         close.onClick.AddListener(() => gameObject.SetActive(false));
 
         AddHeading("ServiceHeading", panel, new Vector2(-250f, 211f), new Vector2(230f, 30f), "SERVICE");
@@ -83,14 +88,21 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
 
         footer = AddText("WaveForecastFooter", panel, new Vector2(0f, -208f),
             new Vector2(840f, 54f), 20f, TextAlignmentOptions.Center);
-        footer.color = new Color(0.83f, 0.92f, 0.87f);
+        footer.color = WaveNeedRowUI.Muted;
 
         Button workers = AddButton("ManageWorkersFromForecast", panel, new Vector2(-174f, -295f),
-            new Vector2(320f, 64f), "MANAGE WORKERS", new Color(0.16f, 0.39f, 0.31f));
+            new Vector2(320f, 64f), "Manage Workers", ResortMenuStyle.Gold);
         workers.onClick.AddListener(() => openWorkers?.Invoke());
         startButton = AddButton("StartWaveFromForecast", panel, new Vector2(174f, -295f),
-            new Vector2(320f, 64f), "START WAVE", new Color(0.24f, 0.48f, 0.34f));
+            new Vector2(320f, 64f), "Start Wave", ResortMenuStyle.Action);
         startButton.onClick.AddListener(StartWave);
+        foreach (RectTransform child in panel)
+        {
+            bool footerControl = child == footer.rectTransform || child == workers.transform || child == startButton.transform;
+            Vector2 position = child.anchoredPosition;
+            child.anchorMin = child.anchorMax = new Vector2(0.5f, footerControl ? 0f : 1f);
+            child.anchoredPosition = position + Vector2.up * (footerControl ? 375f : -375f);
+        }
     }
 
     private ForecastRow AddRow(RectTransform panel, ResortNeed need, float y)
@@ -101,6 +113,7 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
         rect.SetParent(panel, false);
         Place(rect, new Vector2(0f, y), new Vector2(850f, 62f));
         Image rowBackground = rowObject.GetComponent<Image>();
+        ResortMenuStyle.SetRounded(rowBackground, ResortMenuStyle.Paper);
         rowBackground.raycastTarget = false;
 
         GameObject accentObject = new GameObject("ServiceAccent", typeof(RectTransform),
@@ -125,7 +138,8 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
         TMP_Text name = AddText("ServiceName", rect, new Vector2(-220f, 0f),
             new Vector2(245f, 35f), 24f, TextAlignmentOptions.MidlineLeft);
         name.text = WaveNeedPresentation.NameFor(need);
-        name.color = Color.white;
+        name.color = ResortMenuStyle.Ink;
+        name.fontStyle = FontStyles.Bold;
         TMP_Text demand = AddText("BaseDemand", rect, new Vector2(96f, 10f),
             new Vector2(145f, 33f), 27f, TextAlignmentOptions.Center);
         TMP_Text demandNote = AddText("DemandEmphasis", rect, new Vector2(96f, -16f),
@@ -162,33 +176,33 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
             lowestDemand = Mathf.Min(lowestDemand, units);
         }
 
+        panel.sizeDelta = new Vector2(940f, Mathf.Max(475f, 750f - (5 - visibleCount) * 68f));
         int shownIndex = 0;
         foreach (ResortNeed need in WaveNeedPresentation.StableOrder)
         {
             ForecastRow row = rows[need];
             if (!row.Rect.gameObject.activeSelf) continue;
-            row.Rect.anchoredPosition = new Vector2(0f, 157f - shownIndex++ * 68f);
+            row.Rect.anchoredPosition = new Vector2(0f, -218f - shownIndex++ * 68f);
             int units = BaseDemandFor(next, need);
             bool relativelyHigh = units > 0 && units == highestDemand && highestDemand > lowestDemand;
-            row.Background.color = relativelyHigh ? new Color(0.27f, 0.31f, 0.22f, 0.96f)
-                : new Color(0.12f, 0.29f, 0.25f, 0.95f);
+            row.Background.color = relativelyHigh ? ResortMenuStyle.Gold
+                : Color.Lerp(ResortMenuStyle.Paper, WaveNeedPresentation.ColorFor(need), 0.18f);
             row.Accent.color = relativelyHigh ? new Color(1f, 0.82f, 0.43f)
                 : WaveNeedPresentation.ColorFor(need);
             row.Demand.text = units.ToString();
-            row.Demand.color = relativelyHigh ? new Color(1f, 0.86f, 0.52f) : Color.white;
+            row.Demand.color = ResortMenuStyle.Ink;
             row.DemandNote.text = relativelyHigh ? "HIGHER DEMAND" : string.Empty;
-            row.DemandNote.color = new Color(1f, 0.86f, 0.52f);
+            row.DemandNote.color = ResortMenuStyle.Warning;
 
             bool foundStaffing = controller.TryGetServicePerformance(need, out ServicePerformance performance);
-            row.Worker.text = !foundStaffing ? "UNAVAILABLE" : performance.Staffed ? "● STAFFED" : "○ NO WORKER";
-            row.Worker.color = !foundStaffing ? new Color(0.80f, 0.82f, 0.79f)
-                : performance.Staffed ? new Color(0.62f, 0.91f, 0.68f)
-                : new Color(1f, 0.72f, 0.43f);
+            row.Worker.text = !foundStaffing ? "Unavailable" : performance.Staffed ? "Staffed" : "No Worker";
+            row.Worker.color = !foundStaffing ? WaveNeedRowUI.Muted
+                : performance.Staffed ? ResortMenuStyle.Success : ResortMenuStyle.Warning;
         }
 
         footer.text = !hasNextWave ? "There is no configured wave to start."
             : visibleCount == 0 ? "No purchased services have forecast demand."
-            : "Gold marks comparatively higher demand. Worker choices remain yours.";
+            : "Check staffing before your guests arrive.";
     }
 
     private static int BaseDemandFor(WaveDefinition definition, ResortNeed need)
@@ -225,26 +239,16 @@ public sealed class UpcomingWavePanelUI : MonoBehaviour
     {
         TMP_Text label = AddText(name, parent, position, size, 19f, TextAlignmentOptions.Center);
         label.text = value;
-        label.color = new Color(0.75f, 0.90f, 0.82f);
+        label.color = WaveNeedRowUI.Muted;
+        label.fontStyle = FontStyles.Bold;
     }
 
     internal static Button AddButton(string name, RectTransform parent, Vector2 position,
         Vector2 size, string label, Color color)
     {
-        GameObject buttonObject = new GameObject(name,
-            typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
-        RectTransform rect = (RectTransform)buttonObject.transform;
-        rect.SetParent(parent, false);
-        Place(rect, position, size);
-        Image image = buttonObject.GetComponent<Image>();
-        image.color = color;
-        Button button = buttonObject.GetComponent<Button>();
-        button.transition = Selectable.Transition.ColorTint;
-        TMP_Text text = AddText(name + "Label", rect, Vector2.zero,
-            size - new Vector2(12f, 8f), 22f, TextAlignmentOptions.Center);
-        text.text = label;
-        text.color = Color.white;
-        return button;
+        RectTransform rect = ResortMenuStyle.Group(name, parent, Vector2.one * 0.5f, position, size);
+        bool lightFace = color.grayscale > 0.68f;
+        return ResortMenuStyle.Button(rect, label, 23f, color, lightFace ? ResortMenuStyle.Ink : Color.white);
     }
 
     private static void Place(RectTransform rect, Vector2 position, Vector2 size)

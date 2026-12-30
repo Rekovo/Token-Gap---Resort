@@ -78,8 +78,8 @@ public sealed class UpgradeSuggestionPanelUI : MonoBehaviour
         int missing = Mathf.Max(0, recommendation.CoinCost - controller.CurrentCoins);
         affordability.text = missing > 0 ? $"Missing: {missing:N0} Coins"
             : "Affordable with your current Coins";
-        affordability.color = missing > 0 ? new Color(1f, 0.72f, 0.53f)
-            : new Color(0.66f, 0.94f, 0.74f);
+        affordability.color = missing > 0 ? ResortMenuStyle.Warning
+            : ResortMenuStyle.Success;
         bool stillValid = controller.TryGetUnlockedServiceLevel(recommendation.Need,
             out int level) && level == recommendation.CurrentLevel
             && controller.GetBuildingUpgradeCost(recommendation.BuildingKey) == recommendation.CoinCost;
@@ -109,38 +109,41 @@ public sealed class UpgradeSuggestionPanelUI : MonoBehaviour
         backdrop.offsetMin = Vector2.zero;
         backdrop.offsetMax = Vector2.zero;
         Image shade = GetComponent<Image>();
-        shade.color = new Color(0.025f, 0.08f, 0.08f, 0.88f);
+        shade.color = ResortMenuStyle.Shade;
         shade.raycastTarget = true;
 
         card = AddImage("SuggestionCard", backdrop, Vector2.zero,
-            new Vector2(CardWidth, CardHeight), new Color(0.08f, 0.20f, 0.18f, 1f));
+            new Vector2(CardWidth, CardHeight), ResortMenuStyle.Cream);
+        ResortMenuStyle.Panel(card.GetComponent<Image>());
+        AddImage("UpgradeHeader", card, new Vector2(0f, 270f),
+            new Vector2(840f, 62f), ResortMenuStyle.Teal);
         Text("Title", card, new Vector2(0f, 270f), new Vector2(840f, 46f),
-            35f, new Color(0.85f, 0.96f, 0.89f)).text = "UPGRADE SUGGESTION";
+            35f, ResortMenuStyle.Paper).text = "Upgrade available";
         Text("OptionalLabel", card, new Vector2(0f, 227f), new Vector2(840f, 32f),
-            21f, new Color(0.74f, 0.89f, 0.80f)).text = "OPTIONAL  •  PREPARE FOR THE NEXT WAVE";
+            21f, ResortMenuStyle.Ink).text = "Prepare for the next wave";
         buildingName = Text("RecommendedBuilding", card, new Vector2(0f, 166f),
-            new Vector2(840f, 50f), 38f, Color.white);
+            new Vector2(840f, 50f), 38f, ResortMenuStyle.Ink);
         levels = Text("LevelComparison", card, new Vector2(0f, 112f),
-            new Vector2(840f, 38f), 29f, new Color(0.76f, 0.94f, 0.85f));
+            new Vector2(840f, 38f), 29f, ResortMenuStyle.Success);
         capacity = Text("CapacityComparison", card, new Vector2(0f, 67f),
-            new Vector2(840f, 36f), 27f, Color.white);
+            new Vector2(840f, 36f), 27f, ResortMenuStyle.Ink);
 
         RectTransform costCard = AddImage("CostCard", card, new Vector2(0f, -8f),
-            new Vector2(840f, 82f), new Color(0.17f, 0.38f, 0.29f, 1f));
+            new Vector2(840f, 82f), ResortMenuStyle.Gold);
         cost = Text("UpgradeCost", costCard, Vector2.zero,
-            new Vector2(800f, 52f), 32f, new Color(1f, 0.85f, 0.52f));
+            new Vector2(800f, 52f), 32f, ResortMenuStyle.Ink);
         affordability = Text("Affordability", card, new Vector2(0f, -71f),
-            new Vector2(840f, 32f), 23f, Color.white);
+            new Vector2(840f, 32f), 23f, ResortMenuStyle.Ink);
         reason = Text("RecommendationReason", card, new Vector2(0f, -133f),
-            new Vector2(820f, 64f), 23f, new Color(0.88f, 0.94f, 0.88f));
+            new Vector2(820f, 64f), 23f, ResortMenuStyle.Ink);
         reason.textWrappingMode = TextWrappingModes.Normal;
 
         laterButton = UpcomingWavePanelUI.AddButton("LaterUpgrade", card,
             new Vector2(-190f, -246f), new Vector2(350f, 76f), "LATER",
-            new Color(0.20f, 0.35f, 0.32f));
+            ResortMenuStyle.Gold);
         upgradeButton = UpcomingWavePanelUI.AddButton("UpgradeNow", card,
             new Vector2(190f, -246f), new Vector2(350f, 76f), "UPGRADE NOW",
-            new Color(0.18f, 0.47f, 0.34f));
+            ResortMenuStyle.Action);
         laterButton.onClick.AddListener(() => BeginAction(later));
         upgradeButton.onClick.AddListener(() => BeginAction(upgradeNow));
         OnRectTransformDimensionsChange();
@@ -160,16 +163,7 @@ public sealed class UpgradeSuggestionPanelUI : MonoBehaviour
         return label;
     }
 
-    private static RectTransform AddImage(string name, Transform parent, Vector2 position,
-        Vector2 size, Color color)
-    {
-        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform rect = (RectTransform)obj.transform;
-        rect.SetParent(parent, false);
-        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.anchoredPosition = position;
-        rect.sizeDelta = size;
-        obj.GetComponent<Image>().color = color;
-        return rect;
-    }
+    private static RectTransform AddImage(string name, RectTransform parent, Vector2 position,
+        Vector2 size, Color color) =>
+        ResortMenuStyle.Card(name, parent, position, size, color).rectTransform;
 }

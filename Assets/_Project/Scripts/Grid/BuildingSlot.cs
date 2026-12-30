@@ -19,7 +19,8 @@ public class BuildingSlot : MonoBehaviour
     public Transform WorkerAnchor => workerAnchor;
     public BuildingStateRecord PersistedState { get; private set; }
     public string BuildingKey => buildingKey;
-    internal Vector3 GuestSiteCenter => modelRenderer != null ? modelRenderer.bounds.center : transform.position;
+    internal Vector3 GuestSiteCenter => UpgradeBounds.center;
+    internal Bounds UpgradeBounds => modelRenderer != null ? modelRenderer.bounds : new Bounds(transform.position, Vector3.zero);
     public bool IsUnlocked => PersistedState != null && PersistedState.is_unlocked == 1;
     public bool HasWorker => PersistedState != null && PersistedState.workers_assigned > 0;
     public int Level => PersistedState != null ? PersistedState.level : 0;
@@ -126,9 +127,7 @@ public class BuildingSlot : MonoBehaviour
 
     private void HandleBuildingUpgraded(BuildingUpgradeInfo info)
     {
-        if (info.BuildingKey != buildingKey) return;
-        RefreshPersistedState();
-        PlayUpgradePulse();
+        if (info.BuildingKey == buildingKey) RefreshPersistedState();
     }
 
     private void HandleBuildingPurchased(string key)
@@ -184,23 +183,26 @@ public class BuildingSlot : MonoBehaviour
         modelRenderer = visualRoot.GetComponentInChildren<MeshRenderer>();
     }
 
-    private void PlayUpgradePulse()
+    internal void PlayUpgradeReveal() => PlayUpgradePulse(true);
+
+    private void PlayUpgradePulse(bool reveal = false)
     {
-        if (visualRoot == null) return;
+        if (visualRoot == null || !isActiveAndEnabled) return;
         if (upgradePulse != null) StopCoroutine(upgradePulse);
-        upgradePulse = StartCoroutine(UpgradePulseRoutine());
+        upgradePulse = StartCoroutine(UpgradePulseRoutine(reveal));
     }
 
-    private IEnumerator UpgradePulseRoutine()
+    private IEnumerator UpgradePulseRoutine(bool reveal)
     {
-        const float pulseScale = 1.1f;
-        const float riseDuration = 0.12f;
-        const float fallDuration = 0.2f;
+        float pulseScale = reveal ? 1.075f : 1.1f;
+        float riseDuration = reveal ? 0.23f : 0.12f;
+        float fallDuration = reveal ? 0.34f : 0.2f;
+        float startScale = reveal ? 0.91f : 1f;
         float elapsed = 0f;
         while (elapsed < riseDuration)
         {
             elapsed += Time.unscaledDeltaTime;
-            visualRoot.localScale = visualBaseScale * Mathf.Lerp(1f, pulseScale, elapsed / riseDuration);
+            visualRoot.localScale = visualBaseScale * Mathf.SmoothStep(startScale, pulseScale, elapsed / riseDuration);
             yield return null;
         }
 
@@ -208,11 +210,19 @@ public class BuildingSlot : MonoBehaviour
         while (elapsed < fallDuration)
         {
             elapsed += Time.unscaledDeltaTime;
-            visualRoot.localScale = visualBaseScale * Mathf.Lerp(pulseScale, 1f, elapsed / fallDuration);
+            visualRoot.localScale = visualBaseScale * Mathf.SmoothStep(pulseScale, 1f, elapsed / fallDuration);
             yield return null;
         }
         visualRoot.localScale = visualBaseScale;
         upgradePulse = null;
+    }
+
+    private void OnDisable()
+    {
+        if (upgradePulse == null) return;
+        StopCoroutine(upgradePulse);
+        upgradePulse = null;
+        if (visualRoot != null) visualRoot.localScale = visualBaseScale;
     }
 
     void OnDestroy()

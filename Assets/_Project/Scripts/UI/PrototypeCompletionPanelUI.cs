@@ -11,9 +11,11 @@ public sealed class PrototypeCompletionPanelUI : MonoBehaviour
     private GuestWaveController controller;
     private Action returnToResort;
     private RectTransform card;
+    private ResortCelebration celebration;
     private TMP_Text resortValue;
     private TMP_Text coins;
     private TMP_Text energy;
+    private TMP_Text reputation;
     private Button returnButton;
     private bool actionPending;
 
@@ -34,6 +36,7 @@ public sealed class PrototypeCompletionPanelUI : MonoBehaviour
         Refresh();
         transform.SetAsLastSibling();
         gameObject.SetActive(true);
+        celebration.Play();
     }
 
     public void Hide() => gameObject.SetActive(false);
@@ -58,9 +61,10 @@ public sealed class PrototypeCompletionPanelUI : MonoBehaviour
     private void Refresh()
     {
         if (controller == null || resortValue == null) return;
-        resortValue.text = $"RESORT VALUE  •  {controller.CurrentResortValue:N0}";
-        coins.text = $"COINS\n{controller.CurrentCoins:N0}";
-        energy.text = $"ENERGY\n{controller.CurrentEnergy:N0}";
+        resortValue.text = $"{controller.CurrentResortValue:N0}";
+        coins.text = $"{controller.CurrentCoins:N0}";
+        energy.text = $"{controller.CurrentEnergy:N0}";
+        reputation.text = $"{controller.CurrentReputation:N0}";
     }
 
     private void Return()
@@ -79,10 +83,7 @@ public sealed class PrototypeCompletionPanelUI : MonoBehaviour
     private void OnRectTransformDimensionsChange()
     {
         if (card == null) return;
-        Rect bounds = ((RectTransform)transform).rect;
-        float scale = Mathf.Min(1.35f, (bounds.width - 40f) / CardWidth,
-            (bounds.height - 40f) / CardHeight);
-        card.localScale = Vector3.one * Mathf.Max(0.5f, scale);
+        ResortMenuStyle.FitDialog(card);
     }
 
     private void BuildUI()
@@ -93,48 +94,57 @@ public sealed class PrototypeCompletionPanelUI : MonoBehaviour
         backdrop.offsetMin = Vector2.zero;
         backdrop.offsetMax = Vector2.zero;
         Image shade = GetComponent<Image>();
-        shade.color = new Color(0.025f, 0.08f, 0.08f, 0.90f);
+        shade.color = ResortMenuStyle.Shade;
         shade.raycastTarget = true;
 
+        celebration = ResortCelebration.Create(backdrop);
         card = AddImage("CompletionCard", backdrop, Vector2.zero,
-            new Vector2(CardWidth, CardHeight), new Color(0.08f, 0.20f, 0.18f, 1f));
-        RectTransform accent = AddImage("GoldAccent", card, new Vector2(0f, 293f),
-            new Vector2(810f, 6f), new Color(1f, 0.79f, 0.43f));
-        accent.GetComponent<Image>().raycastTarget = false;
-        Text("CompletionHeading", card, new Vector2(0f, 239f),
-            new Vector2(820f, 62f), 48f, new Color(1f, 0.82f, 0.43f)).text = "Prototype Complete!";
-        TMP_Text message = Text("CompletionMessage", card, new Vector2(0f, 168f),
-            new Vector2(800f, 66f), 27f, new Color(0.88f, 0.96f, 0.90f));
-        message.textWrappingMode = TextWrappingModes.Normal;
-        message.text = "Congratulations! You completed all eight waves\nand built a thriving resort.";
-        Text("CompletedWaves", card, new Vector2(0f, 101f),
-            new Vector2(760f, 38f), 29f, Color.white).text = "WAVES COMPLETED  •  8/8";
+            new Vector2(CardWidth, CardHeight), ResortMenuStyle.Cream);
+        ResortMenuStyle.Panel(card.GetComponent<Image>());
+        RectTransform hero = AddImage("CompletionHeader", card, new Vector2(0f, 195f),
+            new Vector2(820f, 192f), ResortMenuStyle.Teal);
+        TMP_Text heading = Text("CompletionHeading", hero, new Vector2(0f, 20f),
+            new Vector2(760f, 72f), 53f, ResortMenuStyle.Paper);
+        heading.text = "All waves complete!";
+        heading.fontStyle = FontStyles.Bold;
+        Text("CompletedWaves", hero, new Vector2(0f, -45f), new Vector2(720f, 36f),
+            26f, ResortMenuStyle.Mint).text = "8 of 8 waves completed";
+        AddImage("CompletedProgress", hero, new Vector2(0f, -73f),
+            new Vector2(320f, 8f), ResortMenuStyle.Gold);
 
-        RectTransform valueCard = AddImage("ResortValueCard", card, new Vector2(0f, 10f),
-            new Vector2(800f, 92f), new Color(0.22f, 0.36f, 0.27f, 1f));
-        resortValue = Text("FinalResortValue", valueCard, Vector2.zero,
-            new Vector2(760f, 60f), 35f, new Color(1f, 0.85f, 0.51f));
+        RectTransform valueCard = AddImage("ResortValueCard", card, new Vector2(0f, 34f),
+            new Vector2(800f, 104f), ResortMenuStyle.Mint);
+        Text("ResortValueLabel", valueCard, new Vector2(0f, 25f), new Vector2(760f, 28f),
+            21f, ResortMenuStyle.Success).text = "Resort value";
+        resortValue = Text("FinalResortValue", valueCard, new Vector2(0f, -16f),
+            new Vector2(760f, 52f), 42f, ResortMenuStyle.Ink);
+        resortValue.fontStyle = FontStyles.Bold;
 
-        RectTransform coinCard = AddImage("CoinBalanceCard", card, new Vector2(-204f, -106f),
-            new Vector2(392f, 82f), new Color(0.13f, 0.31f, 0.26f, 1f));
-        coins = Text("FinalCoins", coinCard, Vector2.zero,
-            new Vector2(360f, 70f), 27f, Color.white);
-        coins.textWrappingMode = TextWrappingModes.Normal;
-        RectTransform energyCard = AddImage("EnergyBalanceCard", card, new Vector2(204f, -106f),
-            new Vector2(392f, 82f), new Color(0.13f, 0.31f, 0.26f, 1f));
-        energy = Text("FinalEnergy", energyCard, Vector2.zero,
-            new Vector2(360f, 70f), 27f, Color.white);
-        energy.textWrappingMode = TextWrappingModes.Normal;
+        coins = AddStat("Coins", -272f, ResortMenuStyle.Gold);
+        energy = AddStat("Energy", 0f, ResortMenuStyle.Sky);
+        reputation = AddStat("Reputation", 272f, ResortMenuStyle.Lilac);
 
         returnButton = UpcomingWavePanelUI.AddButton("ReturnToResort", card,
-            new Vector2(0f, -241f), new Vector2(680f, 82f), "RETURN TO RESORT",
-            new Color(0.20f, 0.50f, 0.36f));
+            new Vector2(0f, -241f), new Vector2(680f, 82f), "Return to Resort",
+            ResortMenuStyle.Action);
         TMP_Text buttonLabel = returnButton.GetComponentInChildren<TMP_Text>();
         buttonLabel.fontSize = 29f;
         buttonLabel.fontSizeMin = 26f;
         buttonLabel.fontSizeMax = 29f;
         returnButton.onClick.AddListener(Return);
         OnRectTransformDimensionsChange();
+    }
+
+    private TMP_Text AddStat(string name, float x, Color color)
+    {
+        RectTransform stat = AddImage(name + "Card", card, new Vector2(x, -106f),
+            new Vector2(256f, 82f), color);
+        Text(name + "Label", stat, new Vector2(0f, -22f), new Vector2(224f, 22f),
+            18f, ResortMenuStyle.Ink).text = name;
+        TMP_Text value = Text(name + "Value", stat, new Vector2(0f, 8f),
+            new Vector2(224f, 36f), 30f, ResortMenuStyle.Ink);
+        value.fontStyle = FontStyles.Bold;
+        return value;
     }
 
     private static TMP_Text Text(string name, Transform parent, Vector2 position, Vector2 size,
@@ -151,16 +161,7 @@ public sealed class PrototypeCompletionPanelUI : MonoBehaviour
         return label;
     }
 
-    private static RectTransform AddImage(string name, Transform parent, Vector2 position,
-        Vector2 size, Color color)
-    {
-        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform rect = (RectTransform)obj.transform;
-        rect.SetParent(parent, false);
-        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.anchoredPosition = position;
-        rect.sizeDelta = size;
-        obj.GetComponent<Image>().color = color;
-        return rect;
-    }
+    private static RectTransform AddImage(string name, RectTransform parent, Vector2 position,
+        Vector2 size, Color color) =>
+        ResortMenuStyle.Card(name, parent, position, size, color).rectTransform;
 }

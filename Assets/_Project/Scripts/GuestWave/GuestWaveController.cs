@@ -136,6 +136,9 @@ public class GuestWaveController : MonoBehaviour
     private float nextCheckpointTime;
     private bool suspended;
     private bool skipResumeFrame;
+    internal bool IsTitleScreenOpen { get; private set; }
+
+    internal void SetTitleScreenOpen(bool open) => IsTitleScreenOpen = open;
 
     private void Awake()
     {
@@ -161,6 +164,7 @@ public class GuestWaveController : MonoBehaviour
 
     private void Update()
     {
+        if (IsTitleScreenOpen) return;
         // All scene Start methods (including HUD subscriptions) have now run.
         if (pendingCheckpoint != null)
         {
@@ -201,7 +205,8 @@ public class GuestWaveController : MonoBehaviour
 
     public void StartWave(int guestCount)
     {
-        if (database == null || pendingCheckpoint != null || !string.IsNullOrEmpty(SaveLoadError)) return;
+        if (IsTitleScreenOpen || database == null || pendingCheckpoint != null || !string.IsNullOrEmpty(SaveLoadError))
+            return;
         if (CurrentState != GuestWaveState.Ready || guestCount <= 0 || NextAvailableWaveNumber == 0) return;
         activeWaveDefinition = ResolveNextWaveDefinition();
         if (balanceConfig == null || activeWaveDefinition == null)

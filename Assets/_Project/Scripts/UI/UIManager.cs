@@ -1,4 +1,5 @@
 
+using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -12,6 +13,14 @@ public class UIManager : MonoBehaviour
     [SerializeField] private GameObject guestsMenuPanel;
     [SerializeField] private GameObject settingsPanel;
 
+    private static bool enteredIsland;
+    private CanvasGroup gameVisibility;
+    private TMP_Text settingsMotionLabel;
+    public bool IsTitleOpen { get; private set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetTitleSession() => enteredIsland = false;
+
     private WorkerManagementPanelUI workerManagement;
     private WaveNeedsPanelUI waveNeeds;
     private TapSelector tapSelector;
@@ -24,7 +33,7 @@ public class UIManager : MonoBehaviour
     private PrototypeCompletionPanelUI prototypeCompletion;
     private AreaPurchasePanel areaPurchasePanel;
     private UpcomingWavePanelUI upcomingWave;
-    private bool suggestedUpgradePurchased;
+    private bool showingUpgradeReveal;
     private bool automaticAreaOfferOpen;
     private bool automaticAreaPurchased;
     private string shownCompletionToken;
@@ -40,12 +49,13 @@ public class UIManager : MonoBehaviour
     private SuddenRushNotice rushNotice;
     private RectTransform workerPanelRect;
     private RectTransform menuCanvasRect;
+    private TopBarDatabaseUI topBar;
     private Vector2 workerPanelPosition;
     private Vector3 workerPanelScale;
     private bool IsLiveWave => waveController != null && (waveController.CurrentState == GuestWaveState.Active
         || waveController.CurrentState == GuestWaveState.Resolving || waveController.CurrentState == GuestWaveState.Paused);
 
-    public bool IsAnyMenuOpen => buildMenuPanel.activeSelf || workersMenuPanel.activeSelf
+    public bool IsAnyMenuOpen => IsTitleOpen || showingUpgradeReveal || buildMenuPanel.activeSelf || workersMenuPanel.activeSelf
         || settingsPanel.activeSelf || (upcomingWave != null && upcomingWave.gameObject.activeSelf)
         || (resultsPanel != null && resultsPanel.IsShowing)
         || (upgradeSuggestion != null && upgradeSuggestion.IsShowing)
@@ -57,9 +67,10 @@ public class UIManager : MonoBehaviour
         if (workerManagement == null) workerManagement = workersMenuPanel.AddComponent<WorkerManagementPanelUI>();
         waveController = FindAnyObjectByType<GuestWaveController>();
         waveNeeds = guestsMenuPanel.GetComponent<WaveNeedsPanelUI>();
-        workerManagement.Initialize(waveController, waveNeeds);
+        workerManagement.Initialize(waveController, waveNeeds, ShowBuildingUpgrade);
         workerPanelRect = (RectTransform)workersMenuPanel.transform;
         menuCanvasRect = (RectTransform)workerPanelRect.parent;
+        topBar = menuCanvasRect.GetComponentInChildren<TopBarDatabaseUI>(true);
         workerPanelPosition = workerPanelRect.anchoredPosition;
         workerPanelScale = workerPanelRect.localScale;
 
@@ -95,6 +106,29 @@ public class UIManager : MonoBehaviour
         CreateUnlockNotice();
         if (waveController != null)
             rushNotice = new SuddenRushNotice(workersMenuPanel.transform.parent, waveController, OpenWorkersForNeed);
+        if (!enteredIsland && waveController != null)
+        {
+            IsTitleOpen = true;
+            waveController.SetTitleScreenOpen(true);
+            gameVisibility = menuCanvasRect.GetComponent<CanvasGroup>();
+            if (gameVisibility == null) gameVisibility = menuCanvasRect.gameObject.AddComponent<CanvasGroup>();
+            gameVisibility.alpha = 0f;
+            gameVisibility.interactable = false;
+            gameVisibility.blocksRaycasts = false;
+            gameObject.AddComponent<ResortTitleScreen>().Initialize(EnterIsland);
+        }
+    }
+
+    private void EnterIsland()
+    {
+        enteredIsland = true;
+        IsTitleOpen = false;
+        gameVisibility.alpha = 1f;
+        gameVisibility.interactable = true;
+        gameVisibility.blocksRaycasts = true;
+        waveController.SetTitleScreenOpen(false);
+        RestorePostWavePresentation();
+        RefreshWaveNeeds();
     }
 
     private void Start()
@@ -112,49 +146,42 @@ public class UIManager : MonoBehaviour
             waveController.OnWaveStateChanged += HandleWaveStateChanged;
             waveController.OnWaveStarted += ClearBottleneckNotices;
             waveController.OnNeedStatusChanged += HandleNeedStatusChanged;
-            waveController.OnSuddenRush += rushNotice.Show;
-            waveController.OnRushNoticeRestored += rushNotice.Show;
-            waveController.OnServicePerformanceChanged += rushNotice.HandlePerformanceChanged;
-            waveController.OnBuildingUpgraded += HandleSuggestedUpgradePurchased;
+            waveController.OnSuddenRush += ShowRushNotice;
+            waveController.OnRushNoticeRestored += ShowRushNotice;
+            waveController.OnServicePerformanceChanged += RefreshRushPerformance;
             waveController.OnBuildingPurchased += HandleAutomaticAreaPurchased;
-            PostWaveProgress progress = waveController.PostWaveProgress;
-            if (progress?.IsPending == true)
-            {
-                if (progress.Step == PostWaveStep.ResultsPending)
-                {
-                    SavedWaveResult saved = waveController.GetSavedWaveResult(progress.CompletionToken);
-                    if (saved != null)
-                    {
-                        HideMenus();
-                        resultsPanel.Show(null, saved);
-                        shownCompletionToken = progress.CompletionToken;
-                    }
-                }
-                else if (progress.Step == PostWaveStep.UpgradeSuggestionPending)
-                    ShowSavedUpgradeSuggestion();
-                else if (progress.Step == PostWaveStep.AreaUnlockPending)
-                    ShowPendingAreaOffer();
-            }
-            else if (waveController.IsPrototypeComplete && !waveController.IsPrototypeCompletionAcknowledged)
-                ShowPrototypeCompletion();
         }
+        if (!IsTitleOpen) RestorePostWavePresentation();
+    }
+
+    private void RestorePostWavePresentation()
+    {
+        if (waveController == null) return;
+        PostWaveProgress progress = waveController.PostWaveProgress;
+        if (progress?.IsPending == true)
+        {
+            if (progress.Step == PostWaveStep.ResultsPending)
+            {
+                SavedWaveResult saved = waveController.GetSavedWaveResult(progress.CompletionToken);
+                if (saved != null)
+                {
+                    HideMenus();
+                    resultsPanel.Show(null, saved);
+                    shownCompletionToken = progress.CompletionToken;
+                }
+            }
+            else if (progress.Step == PostWaveStep.UpgradeSuggestionPending)
+                ShowSavedUpgradeSuggestion();
+            else if (progress.Step == PostWaveStep.AreaUnlockPending)
+                ShowPendingAreaOffer();
+        }
+        else if (waveController.IsPrototypeComplete && !waveController.IsPrototypeCompletionAcknowledged)
+            ShowPrototypeCompletion();
     }
 
     private void Update()
     {
-        if (suggestedUpgradePurchased)
-        {
-            suggestedUpgradePurchased = false;
-            PostWaveStep? step = waveController?.PostWaveProgress?.Step;
-            if (step == PostWaveStep.AreaUnlockPending || step == PostWaveStep.FlowCompleted)
-            {
-                workersReturnPanel = null;
-                waveController.ClearPostWaveUpgradePurchase();
-                HideMenus();
-                upgradeSuggestion.Hide();
-                ContinuePostWaveAfterUpgrade();
-            }
-        }
+        if (IsTitleOpen) return;
         if (automaticAreaPurchased)
         {
             automaticAreaPurchased = false;
@@ -164,19 +191,8 @@ public class UIManager : MonoBehaviour
         if (guestsMenuPanel.activeSelf) waveNeeds?.SetRushNoticeVisible(rushNotice?.IsVisible == true);
         if (bottleneckNotice != null)
         {
-            RectTransform noticeRect = bottleneckNotice.rectTransform;
-            float spaceLeftOfWorkers = (menuCanvasRect.rect.width - workerPanelRect.rect.width * workerPanelRect.localScale.x)
-                * 0.5f + workerPanelPosition.x;
-            bool canShowBesideWorkers = workersMenuPanel.activeInHierarchy && IsLiveWave
-                && spaceLeftOfWorkers >= noticeRect.rect.width + 40f;
-            bool show = shownBottleneck.HasValue && (!IsAnyMenuOpen || canShowBesideWorkers);
-            if (show)
-            {
-                bool noticeOnLeft = canShowBesideWorkers || guestsMenuPanel.activeSelf;
-                noticeRect.anchorMin = noticeRect.anchorMax = noticeRect.pivot = new Vector2(noticeOnLeft ? 0f : 1f, 1f);
-                noticeRect.anchoredPosition = new Vector2(noticeOnLeft ? 24f : -24f,
-                    !noticeOnLeft && rushNotice?.IsVisible == true ? -268f : -116f);
-            }
+            bool show = shownBottleneck.HasValue && !IsAnyMenuOpen;
+            if (show && !bottleneckNotice.gameObject.activeSelf) bottleneckNotice.transform.SetAsLastSibling();
             bottleneckNotice.gameObject.SetActive(show);
             if (shownBottleneck.HasValue && !show) noticeExpiresAt += Time.unscaledDeltaTime;
         }
@@ -188,8 +204,18 @@ public class UIManager : MonoBehaviour
         UpdateUnlockNotice();
     }
 
+    private void ShowRushNotice(ResortNeed need) => rushNotice?.Show(need);
+
+    private void RefreshRushPerformance(ServicePerformance performance) => rushNotice?.HandlePerformanceChanged(performance);
+
     private void LateUpdate()
     {
+        if (IsTitleOpen) return;
+        if (bottleneckNotice.gameObject.activeSelf) PositionBottleneckNotice();
+        if (settingsPanel.activeSelf) ResortMenuStyle.FitDialog((RectTransform)settingsPanel.transform);
+        if (buildMenuPanel.activeSelf) ResortMenuStyle.FitDialog((RectTransform)buildMenuPanel.transform);
+        if (upcomingWave != null && upcomingWave.gameObject.activeSelf)
+            ResortMenuStyle.FitDialog((RectTransform)upcomingWave.transform);
         if (!workersMenuPanel.activeInHierarchy) return;
         Rect canvas = menuCanvasRect.rect;
         if (canvas.width <= 0f || canvas.height <= 0f) return;
@@ -218,12 +244,26 @@ public class UIManager : MonoBehaviour
             waveController.OnWaveStateChanged -= HandleWaveStateChanged;
             waveController.OnWaveStarted -= ClearBottleneckNotices;
             waveController.OnNeedStatusChanged -= HandleNeedStatusChanged;
-            waveController.OnSuddenRush -= rushNotice.Show;
-            waveController.OnRushNoticeRestored -= rushNotice.Show;
-            waveController.OnServicePerformanceChanged -= rushNotice.HandlePerformanceChanged;
-            waveController.OnBuildingUpgraded -= HandleSuggestedUpgradePurchased;
+            waveController.OnSuddenRush -= ShowRushNotice;
+            waveController.OnRushNoticeRestored -= ShowRushNotice;
+            waveController.OnServicePerformanceChanged -= RefreshRushPerformance;
             waveController.OnBuildingPurchased -= HandleAutomaticAreaPurchased;
         }
+    }
+
+    private void PositionBottleneckNotice()
+    {
+        RectTransform rect = bottleneckNotice.rectTransform;
+        ResortMenuStyle.FitDialog(rect);
+        Rect safe = ResortMenuStyle.SafeBounds(menuCanvasRect);
+        Vector2 offset = new Vector2(safe.center.x - menuCanvasRect.rect.center.x,
+            safe.yMax - menuCanvasRect.rect.yMax);
+        rect.anchoredPosition = offset - new Vector2(0f, 94f);
+        Vector3 bottomLeft = rect.TransformPoint(rect.rect.min);
+        Vector3 topRight = rect.TransformPoint(rect.rect.max);
+        Rect bounds = Rect.MinMaxRect(bottomLeft.x, bottomLeft.y, topRight.x, topRight.y);
+        if (topBar != null && topBar.OverlapsControls(bounds))
+            rect.anchoredPosition = offset - new Vector2(0f, 156f);
     }
 
     private void CreateBottleneckNotice()
@@ -232,20 +272,18 @@ public class UIManager : MonoBehaviour
             typeof(CanvasRenderer), typeof(Image));
         noticeObject.transform.SetParent(workersMenuPanel.transform.parent, false);
         RectTransform rect = (RectTransform)noticeObject.transform;
-        rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
-        rect.pivot = new Vector2(1f, 1f);
-        rect.anchoredPosition = new Vector2(-24f, -116f);
-        rect.sizeDelta = new Vector2(390f, 54f);
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 1f);
+        rect.anchoredPosition = new Vector2(0f, -94f);
+        rect.sizeDelta = new Vector2(392f, 60f);
         bottleneckNotice = noticeObject.GetComponent<Image>();
-        bottleneckNotice.color = WaveNeedPresentation.StatusBackground(WaveNeedStatus.Bottleneck);
+        ResortMenuStyle.Panel(bottleneckNotice);
         bottleneckNotice.raycastTarget = false;
-        bottleneckNoticeText = WaveNeedRowUI.CreateText("BottleneckNoticeText", rect,
-            Vector2.zero, new Vector2(366f, 46f), 20f, TextAlignmentOptions.Center);
-        bottleneckNoticeText.enableAutoSizing = true;
-        bottleneckNoticeText.fontSizeMin = 17f;
-        bottleneckNoticeText.fontSizeMax = 20f;
-        bottleneckNoticeText.textWrappingMode = TextWrappingModes.NoWrap;
-        bottleneckNoticeText.color = WaveNeedPresentation.StatusColor(WaveNeedStatus.Bottleneck);
+        Image badge = ResortMenuStyle.Card("BottleneckBadge", rect, new Vector2(-158f, 0f),
+            new Vector2(37f, 37f), ResortMenuStyle.Gold);
+        ResortMenuStyle.Label("Alert", badge.rectTransform, "!", 23f, ResortMenuStyle.Warning, 3f);
+        bottleneckNoticeText = ResortMenuStyle.Label("BottleneckNoticeText", rect, "", 23f, ResortMenuStyle.Ink);
+        bottleneckNoticeText.alignment = TextAlignmentOptions.MidlineLeft;
+        bottleneckNoticeText.rectTransform.offsetMin = new Vector2(69f, 9f);
         noticeObject.SetActive(false);
     }
 
@@ -333,7 +371,7 @@ public class UIManager : MonoBehaviour
             ResortNeed need = pendingBottleneckNotices.Dequeue();
             if (!activeBottlenecks.Contains(need)) continue;
             shownBottleneck = need;
-            bottleneckNoticeText.text = WaveNeedPresentation.BuildingNameFor(need) + "  •  BOTTLENECK";
+            bottleneckNoticeText.text = WaveNeedPresentation.BuildingNameFor(need) + " bottleneck";
             noticeExpiresAt = Time.unscaledTime + 3.5f;
             return;
         }
@@ -387,6 +425,7 @@ public class UIManager : MonoBehaviour
 
     private void OpenMenu(GameObject panel)
     {
+        if (IsTitleOpen || showingUpgradeReveal) return;
         if (automaticAreaOfferOpen && panel != buildMenuPanel)
         {
             ShowPendingAreaOffer();
@@ -524,24 +563,25 @@ public class UIManager : MonoBehaviour
     }
 
     public void OpenGuestsMenu()
-{
-    if (waveController != null && waveController.IsPrototypeComplete)
     {
-        ShowPrototypeCompletion();
-        return;
-    }
+        if (IsTitleOpen || showingUpgradeReveal) return;
+        if (waveController != null && waveController.IsPrototypeComplete)
+        {
+            ShowPrototypeCompletion();
+            return;
+        }
 
-    if (IsLiveWave && waveNeeds != null)
-    {
-        bool expand = !guestsMenuPanel.activeSelf || !waveNeeds.IsExpanded;
-        CloseAllMenus();
-        waveNeeds.SetExpanded(expand);
+        if (IsLiveWave && waveNeeds != null)
+        {
+            bool expand = !guestsMenuPanel.activeSelf || !waveNeeds.IsExpanded;
+            CloseAllMenus();
+            waveNeeds.SetExpanded(expand);
+        }
+        else if (waveController != null && waveController.CurrentState == GuestWaveState.Ready)
+        {
+            OpenUpcomingWave();
+        }
     }
-    else if (waveController != null && waveController.CurrentState == GuestWaveState.Ready)
-    {
-        OpenUpcomingWave();
-    }
-}
 
     private void OpenUpcomingWave()
     {
@@ -563,12 +603,44 @@ public class UIManager : MonoBehaviour
         }
         if (IsLiveWave && upcomingWave != null) upcomingWave.gameObject.SetActive(false);
         RefreshWaveNeeds();
-        if (state == GuestWaveState.Ready) OpenUpcomingWave();
     }
 
     public void OpenSettingsMenu()
     {
+        if (settingsMotionLabel == null) BuildSettingsMenu();
+        settingsMotionLabel.text = ResortTitleScreen.MotionLabel;
         OpenMenu(settingsPanel);
+    }
+
+    private void BuildSettingsMenu()
+    {
+        var panel = (RectTransform)settingsPanel.transform;
+        panel.sizeDelta = new Vector2(560f, 318f);
+        if (panel.TryGetComponent(out Image background)) ResortMenuStyle.Panel(background);
+        Transform oldTitle = panel.Find("MenuTitle");
+        if (oldTitle != null) oldTitle.gameObject.SetActive(false);
+        Transform oldClose = panel.Find("PrimaryButton");
+        if (oldClose != null) oldClose.gameObject.SetActive(false);
+        Image header = ResortMenuStyle.Card("Settings Header", panel, new Vector2(0f, 109f),
+            new Vector2(520f, 64f), ResortMenuStyle.Teal);
+        ResortMenuStyle.Label("Title", header.rectTransform, "Settings", 31f, ResortMenuStyle.Paper);
+        TMP_Text detail = WaveNeedRowUI.CreateText("Menu Motion Description", panel,
+            new Vector2(0f, 47f), new Vector2(490f, 36f), 22f, TextAlignmentOptions.Center);
+        detail.text = "Title screen motion and celebrations";
+        detail.color = WaveNeedRowUI.Muted;
+        RectTransform toggle = ResortMenuStyle.Group("Menu Motion", panel, Vector2.one * 0.5f,
+            new Vector2(0f, -12f), new Vector2(380f, 55f));
+        Button button = ResortMenuStyle.Button(toggle, "", 24f, ResortMenuStyle.Mint, ResortMenuStyle.Ink, ToggleMenuMotion);
+        settingsMotionLabel = button.GetComponentInChildren<TMP_Text>();
+        RectTransform close = ResortMenuStyle.Group("Close Settings", panel, Vector2.one * 0.5f,
+            new Vector2(0f, -99f), new Vector2(195f, 58f));
+        ResortMenuStyle.Button(close, "Done", 24f, ResortMenuStyle.Gold, ResortMenuStyle.Ink, CloseAllMenus);
+    }
+
+    private void ToggleMenuMotion()
+    {
+        ResortTitleScreen.MenuMotionEnabled = !ResortTitleScreen.MenuMotionEnabled;
+        settingsMotionLabel.text = ResortTitleScreen.MotionLabel;
     }
 
     private void ShowWaveResults(WaveCompletionResult result)
@@ -637,17 +709,48 @@ public class UIManager : MonoBehaviour
         ContinuePostWaveAfterUpgrade();
     }
 
-    private void HandleSuggestedUpgradePurchased(BuildingUpgradeInfo purchase)
+    private void ShowBuildingUpgrade(BuildingSlot building)
     {
-        if (workersMenuPanel.activeSelf && workersReturnPanel == upgradeSuggestion?.gameObject
-            && purchase.BuildingKey == upgradeSuggestion.RecommendedBuildingKey)
+        bool fromSuggestion = workersReturnPanel == upgradeSuggestion.gameObject;
+        workersReturnPanel = null;
+        if (fromSuggestion && building.BuildingKey == upgradeSuggestion.RecommendedBuildingKey
+            && waveController.PostWaveProgress?.Step == PostWaveStep.UpgradeSuggestionPending)
+            waveController.AdvancePastUpgradeSuggestion();
+
+        showingUpgradeReveal = true;
+        HideMenus();
+        upgradeSuggestion.Hide();
+        RefreshWaveNeeds();
+        StartCoroutine(RevealBuildingUpgrade(building, fromSuggestion));
+    }
+
+    private IEnumerator RevealBuildingUpgrade(BuildingSlot building, bool fromSuggestion)
+    {
+        bool animate = ResortTitleScreen.MenuMotionEnabled;
+        Camera camera = Camera.main;
+        if (camera != null)
+            camera.GetComponentInParent<IsoCameraRig>()?.BringIntoView(building.GuestSiteCenter);
+        int seats = waveController.GetConfiguredServicePlacesForLevel(building.Level);
+        var reveal = new BuildingUpgradeReveal(menuCanvasRect, building, camera, seats, animate);
+        if (animate) building.PlayUpgradeReveal();
+        float duration = animate ? 1.6f : 1.05f;
+        for (float elapsed = 0f; elapsed < duration; elapsed += Time.unscaledDeltaTime)
         {
-            PostWaveStep? step = waveController?.PostWaveProgress?.Step;
-            if (step == PostWaveStep.AreaUnlockPending || step == PostWaveStep.FlowCompleted
-                || (step == PostWaveStep.UpgradeSuggestionPending
-                    && waveController.AdvancePastUpgradeSuggestion()))
-                suggestedUpgradePurchased = true;
+            reveal.Draw(elapsed, duration, animate);
+            yield return null;
         }
+
+        reveal.Close();
+        showingUpgradeReveal = false;
+        if (fromSuggestion)
+        {
+            waveController.ClearPostWaveUpgradePurchase();
+            if (waveController.PostWaveProgress?.Step == PostWaveStep.UpgradeSuggestionPending)
+                ShowSavedUpgradeSuggestion();
+            else
+                ContinuePostWaveAfterUpgrade();
+        }
+        else RefreshWaveNeeds();
     }
 
     private void ContinuePostWaveAfterUpgrade()
@@ -719,7 +822,6 @@ public class UIManager : MonoBehaviour
     {
         if (waveController == null || !waveController.IsPrototypeComplete) return;
         HideMenus();
-        FindAnyObjectByType<TopBarDatabaseUI>()?.ClearWaveRewardFeedback();
         FindAnyObjectByType<GuestWaveUI>()?.ClearWaveResultFeedback();
         prototypeCompletion.Show();
     }

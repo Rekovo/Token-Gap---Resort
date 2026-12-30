@@ -36,6 +36,9 @@ public sealed class WaveUpgradeRecommendation
 /// <summary>Read-only presentation of one committed wave result.</summary>
 public sealed class WaveResultsPanelUI : MonoBehaviour
 {
+    private const float CardWidth = 1220f;
+    private const float CardHeight = 820f;
+    private const float ServiceRowSpacing = 66f;
     private sealed class ServiceView
     {
         public ResortNeed Need;
@@ -59,7 +62,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
     private GuestWaveController controller;
     private Action continueAction;
     private RectTransform panelRect;
-    private RectTransform contentRect;
+    private ResortCelebration celebration;
     private RectTransform recommendationRect;
     private RectTransform continueRect;
     private TMP_Text heading;
@@ -70,7 +73,6 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
     private TMP_Text reputationText;
     private TMP_Text guestsText;
     private TMP_Text needUnitsText;
-    private TMP_Text summaryText;
     private TMP_Text recommendationText;
 
     public bool IsShowing => gameObject.activeSelf;
@@ -101,24 +103,29 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
             && controller.LatestCompletedResult?.CompletionToken == live.CompletionToken;
         List<ServiceView> services = ReadServices(live, saved);
 
-        heading.text = "WAVE " + wave + " COMPLETE";
+        heading.text = "Wave " + wave + " complete";
         int filledStars = rating == 6 ? 5 : Mathf.Clamp(rating, 0, 5);
         for (int i = 0; i < stars.Count; i++)
-            stars[i].color = i < filledStars ? new Color(1f, 0.82f, 0.43f)
-                : new Color(0.35f, 0.54f, 0.47f);
+            stars[i].color = i < filledStars ? new Color32(173, 100, 19, 255)
+                : new Color32(150, 131, 98, 255);
         ratingText.text = rating == 6 ? "PERFECT STAY" : rating + (rating == 1 ? " STAR" : " STARS");
-        satisfactionText.text = "SATISFACTION  " + (satisfaction * 100d).ToString("0.#") + "%";
-        coinsText.text = "+" + coins + " COINS";
-        energyText.text = "+" + energy + " ENERGY";
-        reputationText.text = $"+{reputation:N0} REPUTATION";
+        satisfactionText.text = (satisfaction * 100d).ToString("0.#") + "% guest satisfaction";
+        coinsText.text = $"+{coins:N0}";
+        energyText.text = $"+{energy:N0}";
+        reputationText.text = $"+{reputation:N0}";
         guestsText.text = hasCompletedGuestCount
             ? "Guests arrived: " + controller.GuestsArrived + "/" + guests
             : "Visual guests: " + guests;
-        needUnitsText.text = "Need units: " + completed + "/" + total;
-        summaryText.text = completed == total ? "Every recorded need unit was served."
-            : completed + " of " + total + " need units were served.";
-        CurrentUpgradeRecommendation = FindUpgradeRecommendation(services, out bool anyBottleneck);
-        recommendationText.text = Recommendation(CurrentUpgradeRecommendation, anyBottleneck);
+        needUnitsText.text = $"Needs served: {completed:N0} / {total:N0}";
+        CurrentUpgradeRecommendation = FindUpgradeRecommendation(services);
+        bool hasRecommendation = CurrentUpgradeRecommendation != null;
+        recommendationRect.gameObject.SetActive(hasRecommendation);
+        if (hasRecommendation)
+        {
+            WaveUpgradeRecommendation recommendation = CurrentUpgradeRecommendation;
+            recommendationText.text = $"Suggested upgrade: {recommendation.BuildingName}  ·  "
+                + $"{recommendation.CurrentCapacity} → {recommendation.NextCapacity} places";
+        }
 
         for (int i = 0; i < rows.Count; i++)
         {
@@ -127,33 +134,36 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
             ServiceView service = services[i];
             row.Root.SetActive(true);
             row.Name.text = WaveNeedPresentation.NameFor(service.Need);
-            row.Detail.text = service.Served + "/" + service.Demand + " served"
+            row.Detail.text = $"{service.Served:N0}/{service.Demand:N0} served"
                 + (service.Contribution.HasValue
-                    ? "  •  Wait-time score " + (service.Contribution.Value * 100d).ToString("0.#") + "%"
+                    ? $"  ·  {service.Contribution.Value * 100d:0.#}% wait score"
                     : string.Empty);
             bool bottleneck = service.BottleneckSeconds > 0d;
             row.Bottleneck.text = bottleneck
-                ? "BOTTLENECK  " + Duration(service.BottleneckSeconds.Value)
+                ? Duration(service.BottleneckSeconds.Value) + " bottleneck"
                 : "No bottleneck";
-            row.Bottleneck.color = bottleneck ? new Color(1f, 0.72f, 0.53f)
-                : new Color(0.73f, 0.89f, 0.80f);
-            row.Background.color = bottleneck ? new Color(0.34f, 0.22f, 0.20f, 1f)
-                : new Color(0.12f, 0.31f, 0.26f, 1f);
+            row.Bottleneck.color = bottleneck ? ResortMenuStyle.Warning
+                : ResortMenuStyle.Success;
+            row.Background.color = bottleneck ? new Color32(255, 230, 206, 255)
+                : ResortMenuStyle.Cream;
         }
-        int unusedRows = rows.Count - Mathf.Min(rows.Count, services.Count);
-        panelRect.sizeDelta = new Vector2(1000f, 820f - unusedRows * 48f);
-        panelRect.anchoredPosition = new Vector2(0f, unusedRows * 24f);
-        contentRect.anchoredPosition = new Vector2(0f, -unusedRows * 24f);
-        recommendationRect.anchoredPosition = new Vector2(0f, -274f + unusedRows * 48f);
-        continueRect.anchoredPosition = new Vector2(0f, -350f + unusedRows * 48f);
+        panelRect.sizeDelta = new Vector2(CardWidth, hasRecommendation ? CardHeight : CardHeight - 80f);
+        continueRect.anchoredPosition = new Vector2(0f, hasRecommendation ? -342f : -262f);
         transform.SetAsLastSibling();
         gameObject.SetActive(true);
+        ResortMenuStyle.FitDialog(panelRect);
+        celebration.Play();
+    }
+
+    private void OnRectTransformDimensionsChange()
+    {
+        if (panelRect != null) ResortMenuStyle.FitDialog(panelRect);
     }
 
     public void Hide() => gameObject.SetActive(false);
 
     public WaveUpgradeRecommendation GetUpgradeRecommendation(SavedWaveResult saved) => saved == null
-        ? null : FindUpgradeRecommendation(ReadServices(null, saved), out _);
+        ? null : FindUpgradeRecommendation(ReadServices(null, saved));
 
     private List<ServiceView> ReadServices(WaveCompletionResult live, SavedWaveResult saved)
     {
@@ -186,18 +196,16 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         return result;
     }
 
-    private WaveUpgradeRecommendation FindUpgradeRecommendation(List<ServiceView> services, out bool anyBottleneck)
+    private WaveUpgradeRecommendation FindUpgradeRecommendation(List<ServiceView> services)
     {
         ServiceView best = null;
         int bestCapacity = 0;
         int bestNextCapacity = 0;
         int bestLevel = 0;
         int bestCost = 0;
-        anyBottleneck = false;
         foreach (ServiceView service in services)
         {
             if (!service.BottleneckSeconds.HasValue || service.BottleneckSeconds.Value <= 0d) continue;
-            anyBottleneck = true;
             if (controller == null || !controller.TryGetUnlockedServiceLevel(service.Need, out int level)
                 || level >= 3)
                 continue;
@@ -219,16 +227,6 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
             bestCapacity, bestNextCapacity, bestCost, best.BottleneckSeconds.Value);
     }
 
-    private static string Recommendation(WaveUpgradeRecommendation recommendation, bool anyBottleneck)
-    {
-        if (recommendation != null)
-            return "OPTIONAL: Consider upgrading " + recommendation.BuildingName + " ("
-                + recommendation.CurrentCapacity + " → " + recommendation.NextCapacity + " places). "
-                + recommendation.Reason;
-        return anyBottleneck ? "Bottlenecks were recorded, but no eligible capacity upgrade is available."
-            : "No bottlenecks were recorded. No capacity upgrade is suggested.";
-    }
-
     private void BuildUI()
     {
         RectTransform backdrop = (RectTransform)transform;
@@ -237,89 +235,101 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         backdrop.offsetMin = Vector2.zero;
         backdrop.offsetMax = Vector2.zero;
         Image shade = GetComponent<Image>();
-        shade.color = new Color(0.025f, 0.08f, 0.08f, 0.84f);
+        shade.color = ResortMenuStyle.Shade;
         shade.raycastTarget = true;
 
+        celebration = ResortCelebration.Create(backdrop);
         panelRect = CreateImage("ResultsCard", backdrop, Vector2.zero,
-            new Vector2(1000f, 820f), new Color(0.08f, 0.20f, 0.18f, 1f));
-        GameObject content = new GameObject("ResultsContent", typeof(RectTransform));
-        contentRect = (RectTransform)content.transform;
-        contentRect.SetParent(panelRect, false);
-        contentRect.anchorMin = contentRect.anchorMax = new Vector2(0.5f, 0.5f);
-        contentRect.pivot = new Vector2(0.5f, 0.5f);
-        contentRect.sizeDelta = new Vector2(1000f, 820f);
-        heading = Text("WaveHeading", contentRect, new Vector2(0f, 350f), new Vector2(920f, 42f),
-            34f, new Color(0.85f, 0.96f, 0.89f));
-        RectTransform starRow = new GameObject("RatingStars", typeof(RectTransform)).GetComponent<RectTransform>();
-        starRow.SetParent(contentRect, false);
-        starRow.anchorMin = starRow.anchorMax = new Vector2(0.5f, 0.5f);
-        starRow.pivot = new Vector2(0.5f, 0.5f);
-        starRow.anchoredPosition = new Vector2(0f, 300f);
-        starRow.sizeDelta = new Vector2(340f, 58f);
+            new Vector2(CardWidth, CardHeight), ResortMenuStyle.Cream);
+        ResortMenuStyle.Panel(panelRect.GetComponent<Image>());
+        RectTransform content = ResortMenuStyle.Group("ResultsContent", panelRect, new Vector2(0.5f, 1f),
+            Vector2.zero, new Vector2(CardWidth, CardHeight));
+        RectTransform header = CreateImage("ResultsHeader", content, new Vector2(0f, 347f),
+            new Vector2(1136f, 70f), ResortMenuStyle.Teal);
+        heading = Text("WaveHeading", header, Vector2.zero, new Vector2(1072f, 52f), 38f, ResortMenuStyle.Paper);
+        heading.fontStyle = FontStyles.Bold;
+
+        RectTransform overview = CreateImage("WaveOverview", content, new Vector2(-365f, 40f),
+            new Vector2(406f, 484f), ResortMenuStyle.Paper);
+        CreateRatingStars(overview);
+        ratingText = Text("RatingLabel", overview, new Vector2(0f, 142f),
+            new Vector2(344f, 29f), 23f, ResortMenuStyle.Warning);
+        satisfactionText = Text("Satisfaction", overview, new Vector2(0f, 97f),
+            new Vector2(344f, 34f), 26f, ResortMenuStyle.Ink);
+        TMP_Text rewardHeading = Text("RewardsHeading", overview, new Vector2(0f, 42f),
+            new Vector2(344f, 28f), 23f, ResortMenuStyle.Ink);
+        rewardHeading.fontStyle = FontStyles.Bold;
+        rewardHeading.text = "Rewards earned";
+        coinsText = AddReward(overview, "Coins", -9f, ResortMenuStyle.Gold);
+        energyText = AddReward(overview, "Energy", -85f, ResortMenuStyle.Sky);
+        reputationText = AddReward(overview, "Reputation", -161f, ResortMenuStyle.Lilac);
+
+        RectTransform performance = CreateImage("ServicePerformance", content, new Vector2(220f, 40f),
+            new Vector2(696f, 484f), ResortMenuStyle.Paper);
+        TMP_Text serviceHeading = Text("ServiceHeading", performance, new Vector2(0f, 192f),
+            new Vector2(628f, 42f), 30f, ResortMenuStyle.Ink);
+        serviceHeading.fontStyle = FontStyles.Bold;
+        serviceHeading.text = "Service performance";
+        guestsText = Text("GuestCount", performance, new Vector2(-155f, 140f),
+            new Vector2(306f, 32f), 23f, ResortMenuStyle.Ink);
+        needUnitsText = Text("NeedUnitCount", performance, new Vector2(155f, 140f),
+            new Vector2(306f, 32f), 23f, ResortMenuStyle.Ink);
+        for (int i = 0; i < WaveNeedPresentation.StableOrder.Length; i++)
+            rows.Add(CreateServiceRow(performance, 80f - i * ServiceRowSpacing));
+
+        recommendationRect = CreateImage("RecommendationCard", content, new Vector2(0f, -247f),
+            new Vector2(1136f, 60f), ResortMenuStyle.Gold);
+        recommendationText = Text("Recommendation", recommendationRect, Vector2.zero,
+            new Vector2(1070f, 46f), 23f, ResortMenuStyle.Ink);
+
+        continueRect = ResortMenuStyle.Group("ContinueButton", content, Vector2.one * 0.5f,
+            new Vector2(0f, -342f), new Vector2(466f, 72f));
+        ResortMenuStyle.Button(continueRect, "Continue", 28f, ResortMenuStyle.Action,
+            ResortMenuStyle.Paper, () => continueAction?.Invoke());
+    }
+
+    private void CreateRatingStars(RectTransform overview)
+    {
+        RectTransform starRow = ResortMenuStyle.Group("RatingStars", overview, Vector2.one * 0.5f,
+            new Vector2(0f, 186f), new Vector2(338f, 52f));
         for (int i = 0; i < 5; i++)
         {
-            GameObject star = new GameObject("RatingStar" + (i + 1), typeof(RectTransform),
-                typeof(CanvasRenderer), typeof(WaveResultStarGraphic));
-            RectTransform starRect = (RectTransform)star.transform;
-            starRect.SetParent(starRow, false);
-            starRect.anchorMin = starRect.anchorMax = new Vector2(0.5f, 0.5f);
-            starRect.pivot = new Vector2(0.5f, 0.5f);
-            starRect.anchoredPosition = new Vector2((i - 2) * 64f, 0f);
-            starRect.sizeDelta = new Vector2(56f, 56f);
-            WaveResultStarGraphic graphic = star.GetComponent<WaveResultStarGraphic>();
+            RectTransform star = ResortMenuStyle.Group("RatingStar" + (i + 1), starRow, Vector2.one * 0.5f,
+                new Vector2((i - 2) * 58f, 0f), new Vector2(48f, 48f));
+            var graphic = star.gameObject.AddComponent<WaveResultStarGraphic>();
             graphic.raycastTarget = false;
             stars.Add(graphic);
         }
-        ratingText = Text("RatingLabel", contentRect, new Vector2(0f, 255f),
-            new Vector2(920f, 28f), 25f, new Color(1f, 0.82f, 0.43f));
-        satisfactionText = Text("Satisfaction", contentRect, new Vector2(0f, 214f), new Vector2(920f, 34f),
-            30f, Color.white);
-        RectTransform coinCard = CreateImage("CoinReward", contentRect, new Vector2(-310f, 155f),
-            new Vector2(300f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
-        coinsText = Text("CoinsEarned", coinCard, Vector2.zero, new Vector2(280f, 52f),
-            27f, new Color(1f, 0.85f, 0.52f));
-        RectTransform energyCard = CreateImage("EnergyReward", contentRect, new Vector2(0f, 155f),
-            new Vector2(300f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
-        energyText = Text("EnergyEarned", energyCard, Vector2.zero, new Vector2(280f, 52f),
-            27f, new Color(0.75f, 0.94f, 0.84f));
-        RectTransform reputationCard = CreateImage("ReputationReward", contentRect, new Vector2(310f, 155f),
-            new Vector2(300f, 80f), new Color(0.17f, 0.38f, 0.29f, 1f));
-        reputationText = Text("ReputationEarned", reputationCard, Vector2.zero, new Vector2(280f, 52f),
-            27f, new Color(0.79f, 0.91f, 1f));
-        guestsText = Text("GuestCount", contentRect, new Vector2(-230f, 90f),
-            new Vector2(440f, 30f), 22f, Color.white);
-        needUnitsText = Text("NeedUnitCount", contentRect, new Vector2(230f, 90f),
-            new Vector2(440f, 30f), 22f, Color.white);
-        summaryText = Text("PositiveSummary", contentRect, new Vector2(0f, 50f),
-            new Vector2(920f, 32f), 22f, new Color(0.78f, 0.93f, 0.84f));
-        Text("ServiceHeading", contentRect, new Vector2(0f, 12f), new Vector2(920f, 26f),
-            20f, new Color(0.85f, 0.95f, 0.88f)).text = "SERVICE PERFORMANCE";
-        for (int i = 0; i < WaveNeedPresentation.StableOrder.Length; i++)
-            rows.Add(CreateServiceRow(contentRect, -31f - i * 48f));
-        recommendationRect = CreateImage("RecommendationCard", contentRect, new Vector2(0f, -274f),
-            new Vector2(920f, 54f), new Color(0.17f, 0.33f, 0.27f, 1f));
-        recommendationText = Text("Recommendation", recommendationRect, Vector2.zero,
-            new Vector2(884f, 48f), 19f, new Color(1f, 0.86f, 0.63f));
-        recommendationText.textWrappingMode = TextWrappingModes.Normal;
+    }
 
-        continueRect = CreateImage("ContinueButton", contentRect, new Vector2(0f, -350f),
-            new Vector2(760f, 90f), new Color(0.18f, 0.47f, 0.34f, 1f));
-        Button button = continueRect.gameObject.AddComponent<Button>();
-        button.onClick.AddListener(() => continueAction?.Invoke());
-        Text("ContinueLabel", continueRect, Vector2.zero, new Vector2(720f, 54f),
-            28f, Color.white).text = "CONTINUE";
+    private static TMP_Text AddReward(RectTransform overview, string label, float y, Color color)
+    {
+        RectTransform tile = CreateImage(label + "Reward", overview, new Vector2(0f, y),
+            new Vector2(350f, 60f), color);
+        TMP_Text caption = Text(label + "Caption", tile, new Vector2(-78f, 0f), new Vector2(144f, 34f),
+            22f, ResortMenuStyle.Ink);
+        caption.alignment = TextAlignmentOptions.MidlineLeft;
+        caption.text = label;
+        TMP_Text amount = Text(label + "Earned", tile, new Vector2(76f, 0f),
+            new Vector2(152f, 40f), 30f, ResortMenuStyle.Ink);
+        amount.alignment = TextAlignmentOptions.MidlineRight;
+        amount.fontStyle = FontStyles.Bold;
+        return amount;
     }
 
     private ServiceRow CreateServiceRow(RectTransform panel, float y)
     {
         RectTransform card = CreateImage("ServiceResult", panel, new Vector2(0f, y),
-            new Vector2(920f, 44f), new Color(0.12f, 0.31f, 0.26f, 1f));
-        TMP_Text name = Text("ServiceName", card, new Vector2(-330f, 0f),
-            new Vector2(220f, 32f), 21f, Color.white);
-        TMP_Text detail = Text("ServiceDetail", card, new Vector2(5f, 0f),
-            new Vector2(420f, 32f), 18f, Color.white);
-        TMP_Text bottleneck = Text("Bottleneck", card, new Vector2(335f, 0f),
-            new Vector2(230f, 32f), 18f, Color.white);
+            new Vector2(648f, 54f), ResortMenuStyle.Cream);
+        TMP_Text name = Text("ServiceName", card, new Vector2(-224f, 0f),
+            new Vector2(158f, 32f), 22f, ResortMenuStyle.Ink);
+        name.alignment = TextAlignmentOptions.MidlineLeft;
+        name.fontStyle = FontStyles.Bold;
+        TMP_Text detail = Text("ServiceDetail", card, new Vector2(-7f, 0f),
+            new Vector2(266f, 32f), 19f, ResortMenuStyle.Ink);
+        TMP_Text bottleneck = Text("Bottleneck", card, new Vector2(223f, 0f),
+            new Vector2(166f, 32f), 18f, ResortMenuStyle.Ink);
+        bottleneck.alignment = TextAlignmentOptions.MidlineRight;
         return new ServiceRow { Root = card.gameObject, Background = card.GetComponent<Image>(),
             Name = name, Detail = detail, Bottleneck = bottleneck };
     }
@@ -338,20 +348,9 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
         return label;
     }
 
-    private static RectTransform CreateImage(string name, Transform parent, Vector2 position,
-        Vector2 size, Color color)
-    {
-        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        RectTransform rect = (RectTransform)obj.transform;
-        rect.SetParent(parent, false);
-        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-        rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.anchoredPosition = position;
-        rect.sizeDelta = size;
-        Image image = obj.GetComponent<Image>();
-        image.color = color;
-        return rect;
-    }
+    private static RectTransform CreateImage(string name, RectTransform parent, Vector2 position,
+        Vector2 size, Color color) =>
+        ResortMenuStyle.Card(name, parent, position, size, color).rectTransform;
 
     private static string Duration(double seconds) => seconds < 0.1d ? "<0.1s"
         : seconds.ToString("0.#") + "s";
@@ -397,6 +396,7 @@ public sealed class WaveResultsPanelUI : MonoBehaviour
 }
 
 /// <summary>Five-point UI star that does not depend on a font glyph or an imported sprite.</summary>
+[RequireComponent(typeof(CanvasRenderer))]
 public sealed class WaveResultStarGraphic : MaskableGraphic
 {
     protected override void OnPopulateMesh(VertexHelper helper)
